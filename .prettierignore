@@ -5,3 +5,4 @@ dist
 coverage
 benchmarks/results
 benchmarks/fixtures
+benchmarks/scenarios
