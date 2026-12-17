@@ -23,9 +23,16 @@ export {
 export type { SmokeOptions, SmokeSummary, SmokeVerification } from "./smoke.js";
 export { estimateCostUsd, normalizeUsage, sumUsage } from "./usage.js";
 export type { NormalizedUsage, PriceTable, RawUsage } from "./usage.js";
-export { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS, verifyDemoResult } from "./demo.js";
+export { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS } from "./demo.js";
+export { quotaError, scriptedModel } from "./simulated-model.js";
+export type { ScriptedResponse } from "./simulated-model.js";
 export type { StopReason, ToolExecutionRecord } from "./history.js";
-export { DEFAULT_RUNTIME_LIMITS, DEFAULT_SYSTEM_INSTRUCTIONS, runAgentTask } from "./runtime.js";
+export {
+  DEFAULT_RUNTIME_LIMITS,
+  DEFAULT_SYSTEM_INSTRUCTIONS,
+  classifyOutcome,
+  runAgentTask,
+} from "./runtime.js";
 export type {
   AgentExecutionResult,
   ContextOptions,
@@ -34,6 +41,7 @@ export type {
   AgentTask,
   AgentTaskOptions,
   FixtureVerification,
+  VerificationDetail,
 } from "./runtime.js";
 export { promptContainsText } from "./runner.js";
 export type {
@@ -50,3 +58,4 @@ export type { WorkspaceErrorCode } from "./workspace/errors.js";
 export { validateRelativePath } from "./workspace/paths.js";
 export { DEFAULT_WORKSPACE_LIMITS, Workspace } from "./workspace/workspace.js";
 export type { WorkspaceLimits } from "./workspace/workspace.js";
+export type { LanguageModel as AgentModel } from "ai";

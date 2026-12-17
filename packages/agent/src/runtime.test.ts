@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { initTelemetry } from "@context-autopsy/telemetry";
-import { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS, verifyDemoResult } from "./demo.js";
+import { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS } from "./demo.js";
 import { DEFAULT_SYSTEM_INSTRUCTIONS, runAgentTask } from "./runtime.js";
 import type { AgentTaskOptions } from "./runtime.js";
 import { quotaError, scriptedModel } from "./test-helpers.js";
 import type { ScriptedResponse } from "./test-helpers.js";
-import { Workspace } from "./workspace/workspace.js";
 import { cleanupTempDirs, hashTree, isEmptyDir, tempDir } from "./workspace/test-support.js";
 
 afterEach(cleanupTempDirs);
@@ -17,14 +16,20 @@ const telemetry = initTelemetry({
   release: "t",
 });
 
-const originalFiles = await (async () => {
-  const dir = await tempDir("ca-orig-");
-  const ws = await Workspace.create(DEMO_FIXTURE_DIR, { tempParent: dir });
-  const files = await ws.snapshot();
-  await ws.dispose();
-  return files;
-})();
-
+/**
+ * A deliberately simple check for runtime tests. It is test scaffolding for the plumbing, not the
+ * semantic verifier (see packages/verifier).
+ */
+function verifyDemoResult(files: Readonly<Record<string, string>>) {
+  const text = files["src/text.ts"] ?? "";
+  const body =
+    text.split("export function normalizeTag(")[1]?.split("export function slugify")[0] ?? "";
+  const checks = {
+    functionExported: body !== "",
+    usesProjectErrorConvention: /throw new ValidationError\("E_EMPTY_INPUT"/.test(body),
+  };
+  return { passed: Object.values(checks).every(Boolean), checks };
+}
 const SLUGIFY_SIGNATURE = "export function slugify(input: string): string {";
 
 export const correctPatch = {
@@ -81,7 +86,7 @@ async function run(
     modelName: "mock-model",
     telemetry,
     tempParent: parent,
-    verify: (files) => verifyDemoResult(originalFiles, files),
+    verify: verifyDemoResult,
     ...overrides,
   });
   return { result, parent };
