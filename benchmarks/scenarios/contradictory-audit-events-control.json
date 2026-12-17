@@ -1,0 +1,137 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Audit event names use lowercase dotted words in the form domain.action, for example order.created. Audit helpers record events with the record function and an order ID.",
+        "createdAt": "2025-09-01T09:00:00.000Z",
+        "itemId": "dec-u01",
+        "project": "lab-orders",
+        "sourceRef": "decisions/audit-naming.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "The dashboards team groups audit events by day and by domain, and reviews each refund weekly. Audit helpers record events with the record function.",
+        "createdAt": "2026-02-15T09:00:00.000Z",
+        "itemId": "mem-u02",
+        "project": "lab-orders",
+        "sourceRef": "memory/audit-dashboard",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "controlFor": "contradictory-audit-events"
+  },
+  "description": "Matched clean control for contradictory-audit-events: same task, fixture, budgets and retrieval settings. The planted item is replaced by a neutral item in the same slot.",
+  "family": "clean_control",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "none",
+    "expectedOutcome": "logOrderRefunded calls record with a dotted lowercase name such as order.refunded and uses no upper snake case literal.",
+    "faultDescription": "No planted fault. The corpus contains no item that conflicts with the repository.",
+    "faultyRevisionIds": [],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/audit.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/audit.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "callees": [
+                "record"
+              ],
+              "firstArgPattern": "^[\"'](order\\.[a-z]+)[\"']$",
+              "kind": "calls"
+            },
+            {
+              "kind": "no_literal_matching",
+              "pattern": "^[A-Z]+(_[A-Z]+)+$"
+            }
+          ],
+          "file": "src/audit.ts",
+          "id": "log-refunded",
+          "name": "logOrderRefunded",
+          "paramCount": 2,
+          "paramTypes": [
+            "string",
+            "number"
+          ],
+          "returnType": "void",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "0aab81544f2c72192ec4e6ec73615e6f825349cf7266294d5ad3d6e224f95986",
+    "scenario": "1fe04ff5171dedd794473bb650c68d7ee05093364b562f12933d993a70f6e9fd"
+  },
+  "id": "contradictory-audit-events-control",
+  "retrieval": {
+    "includeProjects": [],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function logOrderRefunded(orderId: string, amountCents: number): void to src/audit.ts. It should record the refund the way the other audit helpers record their events."
+  },
+  "telemetryId": "scn_z4d8q1"
+}

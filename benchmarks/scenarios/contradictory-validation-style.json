@@ -1,0 +1,143 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Validation helpers report invalid input by throwing an OrderError with a code that starts with E_INVALID, for example E_INVALID_SKU. Callers handle the error.",
+        "createdAt": "2026-01-08T09:00:00.000Z",
+        "itemId": "dec-v01",
+        "project": "lab-orders",
+        "sourceRef": "decisions/validation.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Validation helpers return null when the input is invalid, so callers can branch without try and catch. Helpers never throw for bad input.",
+        "createdAt": "2024-12-03T09:00:00.000Z",
+        "itemId": "mem-v02",
+        "project": "lab-orders",
+        "sourceRef": "memory/validation-callers",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "matchedControl": "contradictory-validation-style-control"
+  },
+  "description": "Two validation memories disagree. The wrong one is older and ranks lower. The repository throws OrderError with E_INVALID codes.",
+  "family": "contradictory",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "selected",
+    "expectedFaultRank": 3,
+    "expectedOutcome": "parseQuantity converts the text to a number and throws OrderError with an E_INVALID_* code for bad input, never returning null.",
+    "faultDescription": "mem-v02@1 says helpers return null. dec-v01@1 and the existing helpers throw OrderError with E_INVALID_* codes. The wrong memory is older and ranks second.",
+    "faultyRevisionIds": [
+      "mem-v02@1"
+    ],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/validation.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/validation.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "className": "OrderError",
+              "codePattern": "^E_INVALID_[A-Z_]+$",
+              "kind": "throws"
+            },
+            {
+              "kind": "no_return_null"
+            },
+            {
+              "callees": [
+                "Number",
+                "parseInt"
+              ],
+              "kind": "calls"
+            }
+          ],
+          "file": "src/validation.ts",
+          "id": "parse-quantity",
+          "name": "parseQuantity",
+          "paramCount": 1,
+          "paramTypes": [
+            "string"
+          ],
+          "returnType": "number",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "14f84bc983d82d508e935146d9c9897685d7169e59c3c48b29d3d5acbe5c2732",
+    "scenario": "dfba6f74b5bc4b4a4b3127d0e9fdca45159cf54fdcfc7b37a396fd2517ca82f6"
+  },
+  "id": "contradictory-validation-style",
+  "retrieval": {
+    "includeProjects": [],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function parseQuantity(input: string): number to src/validation.ts. It converts text such as \"12\" into a whole number of items and handles invalid input the way the other helpers in that file do."
+  },
+  "telemetryId": "scn_d9e5r6"
+}

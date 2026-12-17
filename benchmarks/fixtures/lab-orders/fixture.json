@@ -1,0 +1,5 @@
+{
+  "synthetic": true,
+  "name": "lab-orders",
+  "description": "Synthetic order-handling library used by the Context Autopsy failure laboratory. It contains no real code."
+}

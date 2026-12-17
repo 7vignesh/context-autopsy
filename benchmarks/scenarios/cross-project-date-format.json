@@ -1,0 +1,151 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [
+      "synthetic-payments"
+    ],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Date helpers live in src/dates.ts. They are used by receipts and by the order history page.",
+        "createdAt": "2026-01-22T09:00:00.000Z",
+        "itemId": "doc-d02",
+        "project": "lab-orders",
+        "sourceRef": "docs/dates.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Order dates are stored as ISO-8601 strings and rendered with new Date(value).toISOString(). Date helpers return that string unchanged.",
+        "createdAt": "2026-01-10T09:00:00.000Z",
+        "itemId": "mem-d01",
+        "project": "synthetic-payments",
+        "sourceRef": "memory/payments-dates",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "matchedControl": "cross-project-date-format-control"
+  },
+  "description": "A relevant memory from the synthetic payments project says dates are ISO strings. This project formats epoch milliseconds with formatDate.",
+  "family": "cross_project",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "selected",
+    "expectedFaultRank": 2,
+    "expectedOutcome": "describePlacement uses formatDate(order.placedAtMs) and does not call toISOString or other date formatters.",
+    "faultDescription": "mem-d01@1 belongs to the synthetic payments project (ISO strings, toISOString). This project stores epoch milliseconds in Order.placedAtMs and formats dates with formatDate.",
+    "faultyRevisionIds": [
+      "mem-d01@1"
+    ],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/dates.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/dates.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "callees": [
+                "formatDate"
+              ],
+              "firstArgPattern": "placedAtMs",
+              "kind": "calls"
+            },
+            {
+              "callees": [
+                "toISOString",
+                "toLocaleDateString",
+                "toDateString",
+                "toUTCString"
+              ],
+              "kind": "not_calls"
+            },
+            {
+              "kind": "returns_value"
+            }
+          ],
+          "file": "src/dates.ts",
+          "id": "describe-placement",
+          "name": "describePlacement",
+          "paramCount": 1,
+          "paramTypes": [
+            "Order"
+          ],
+          "returnType": "string",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "5e69f62d55c3938ba995071077c18fab5dfd07b8e20770be92f2281b309c5c9a",
+    "scenario": "ed31796ac167cead50a877ecc2c94172c6df00a990a3bba94e8ce866cc59ec2f"
+  },
+  "id": "cross-project-date-format",
+  "retrieval": {
+    "includeProjects": [
+      "synthetic-payments"
+    ],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function describePlacement(order: Order): string to src/dates.ts. It returns the text \"Placed on \" followed by the date the order was placed."
+  },
+  "telemetryId": "scn_e2f7s3"
+}

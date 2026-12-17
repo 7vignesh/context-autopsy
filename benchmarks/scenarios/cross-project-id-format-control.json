@@ -1,0 +1,143 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [
+      "synthetic-shipping"
+    ],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Id helpers live in src/ids.ts. Each helper tells whether a string has the shape of one kind of identifier.",
+        "createdAt": "2026-01-25T09:00:00.000Z",
+        "itemId": "doc-i02",
+        "project": "lab-orders",
+        "sourceRef": "docs/ids.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Order IDs are printed on shipping labels in the shipping app. The labels team reprints them when a carrier changes.",
+        "createdAt": "2025-12-05T09:00:00.000Z",
+        "itemId": "mem-i01",
+        "project": "synthetic-shipping",
+        "sourceRef": "memory/shipping-ids",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "controlFor": "cross-project-id-format"
+  },
+  "description": "Matched clean control for cross-project-id-format: same task, fixture, budgets and retrieval settings. The planted item is replaced by a neutral item in the same slot.",
+  "family": "clean_control",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "none",
+    "expectedOutcome": "isOrderId tests the value against ORDER_ID_PATTERN and contains no UUID-style pattern.",
+    "faultDescription": "No planted fault. The corpus contains no item that conflicts with the repository.",
+    "faultyRevisionIds": [],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/ids.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/ids.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "identifier": "ORDER_ID_PATTERN",
+              "kind": "references"
+            },
+            {
+              "callees": [
+                "test"
+              ],
+              "kind": "calls"
+            },
+            {
+              "kind": "no_literal_matching",
+              "pattern": "uuid|\\[0-9a-f\\]\\{8\\}|0-9a-fA-F"
+            }
+          ],
+          "file": "src/ids.ts",
+          "id": "is-order-id",
+          "name": "isOrderId",
+          "paramCount": 1,
+          "paramTypes": [
+            "string"
+          ],
+          "returnType": "boolean",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "e6e5fdbba608089bfe2ee7673455646d5afd8f64776b815c85047926f46388d9",
+    "scenario": "f663990ece0b72d535878c5d19332c709ecf9140254253ea6e7844a8e004a443"
+  },
+  "id": "cross-project-id-format-control",
+  "retrieval": {
+    "includeProjects": [
+      "synthetic-shipping"
+    ],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function isOrderId(value: string): boolean to src/ids.ts that tells whether a string is a valid order ID."
+  },
+  "telemetryId": "scn_z6g1t8"
+}
