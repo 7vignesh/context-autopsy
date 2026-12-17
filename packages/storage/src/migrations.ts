@@ -124,6 +124,53 @@ WHEN OLD.status IN ('rejected','cancelled','failed','completed')
 BEGIN SELECT RAISE(ABORT, 'model request is already finished'); END;
 `,
   },
+  {
+    version: 2,
+    name: "failure-laboratory",
+    sql: `
+CREATE TABLE lab_executions (
+  execution_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(run_id),
+  scenario_id TEXT NOT NULL,
+  telemetry_id TEXT NOT NULL,
+  family TEXT NOT NULL CHECK (family IN ('stale','contradictory','cross_project','clean_control')),
+  control_of TEXT,
+  scenario_hash TEXT NOT NULL CHECK (length(scenario_hash) = 64),
+  fixture_hash TEXT NOT NULL CHECK (length(fixture_hash) = 64),
+  mode TEXT NOT NULL CHECK (mode IN ('simulated','live')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  outcome_class TEXT NOT NULL CHECK (outcome_class IN ('verified_pass','semantic_failure','incomplete_run','infrastructure_error')),
+  fault_exposure TEXT NOT NULL CHECK (fault_exposure IN ('none','not_retrieved','retrieved_excluded','selected','attempted','response_received')),
+  fault_attempted INTEGER NOT NULL CHECK (fault_attempted IN (0, 1)),
+  faulty_revision_ids_json TEXT NOT NULL,
+  retrieval_json TEXT NOT NULL,
+  selection_json TEXT NOT NULL,
+  budgets_json TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_lab_executions_scenario ON lab_executions(scenario_id);
+
+CREATE TABLE verdicts (
+  verdict_id TEXT PRIMARY KEY,
+  execution_id TEXT NOT NULL UNIQUE REFERENCES lab_executions(execution_id),
+  verifier_version TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('PASS','FAIL','INCONCLUSIVE')),
+  checks_json TEXT NOT NULL,
+  failure_categories_json TEXT NOT NULL,
+  passed INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  errored INTEGER NOT NULL,
+  verification_ms REAL,
+  inconclusive_reason TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TRIGGER lab_executions_immutable BEFORE UPDATE ON lab_executions
+BEGIN SELECT RAISE(ABORT, 'lab executions are immutable'); END;
+CREATE TRIGGER verdicts_immutable BEFORE UPDATE ON verdicts
+BEGIN SELECT RAISE(ABORT, 'verdicts are immutable'); END;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

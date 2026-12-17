@@ -21,13 +21,15 @@ describe("initialization and migrations", () => {
       "assembly_snapshots",
       "context_items",
       "context_revisions",
+      "lab_executions",
       "model_requests",
       "retrievals",
       "schema_migrations",
+      "verdicts",
     ]);
     const applied = db.all("SELECT version, name, checksum FROM schema_migrations");
-    expect(applied).toHaveLength(1);
-    expect(applied[0]?.["checksum"]).toBe(checksum(MIGRATIONS[0]!));
+    expect(applied).toHaveLength(MIGRATIONS.length);
+    expect(applied.map((row) => row["checksum"])).toEqual(MIGRATIONS.map((m) => checksum(m)));
   });
 
   it("enforces foreign keys", () => {
@@ -49,7 +51,7 @@ describe("initialization and migrations", () => {
     );
     first.close();
     const extra = {
-      version: 2,
+      version: 3,
       name: "extra",
       sql: "CREATE TABLE extra_table (id INTEGER PRIMARY KEY) STRICT;",
     };
@@ -58,26 +60,28 @@ describe("initialization and migrations", () => {
     expect(second.get("SELECT COUNT(*) AS n FROM context_items")).toEqual({ n: 1 });
     expect(
       second.all("SELECT version FROM schema_migrations ORDER BY version").map((r) => r["version"]),
-    ).toEqual([1, 2]);
+    ).toEqual([1, 2, 3]);
   });
 
   it("rolls back a failing migration completely", async () => {
     const path = await tempDbPath();
     const broken = {
-      version: 2,
+      version: 3,
       name: "broken",
       sql: "CREATE TABLE half (id INTEGER) STRICT; THIS IS NOT SQL;",
     };
     expect(() => Db.open({ path, migrations: [...MIGRATIONS, broken] })).toThrow(StorageError);
     const db = track(Db.open({ path }));
     expect(tables(db)).not.toContain("half");
-    expect(db.all("SELECT version FROM schema_migrations").map((r) => r["version"])).toEqual([1]);
+    expect(db.all("SELECT version FROM schema_migrations").map((r) => r["version"])).toEqual([
+      1, 2,
+    ]);
   });
 
   it("refuses a database from a newer version or with an edited migration", async () => {
     const path = await tempDbPath();
     const extra = {
-      version: 2,
+      version: 3,
       name: "extra",
       sql: "CREATE TABLE extra_table (id INTEGER) STRICT;",
     };
