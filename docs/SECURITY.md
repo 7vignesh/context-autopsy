@@ -19,18 +19,23 @@ Assets: API keys, the Sentry DSN, the developer's files, and the integrity of be
 Implemented in P2 (`packages/agent/src/workspace/`).
 
 - Each run works on a fresh copy of a synthetic fixture in a new temporary directory (`ca-ws-*` under the OS temp directory). The source fixture is only ever read, and tests assert it is byte-identical afterward.
-- A fixture must be an absolute path to a real directory that contains `fixture.json` with `"synthetic": true`. This is a guard against pointing the runtime at a real repository. It is a marker check, not proof that a directory is synthetic.
-- Copying rejects links, junctions, special files, disallowed file types, binary or non-UTF-8 content, oversized files, and fixtures over the file-count or total-size limits. A failed copy removes the partial workspace.
+- A fixture must be an absolute path to a real directory that contains `fixture.json`. The marker is checked with `lstat` before it is read: it must be a regular file (not a link, directory or special file), not hard-linked, at most 1 KiB, valid JSON, and a JSON object with `"synthetic": true` exactly. This guards against pointing the runtime at a real repository. It is a marker check, not proof that a directory is synthetic.
+- Copying rejects links, junctions, special files, hard-linked files (when the filesystem reports a link count above 1), disallowed file types, binary or non-UTF-8 content, oversized files, and fixtures over the file, directory, depth or total-size limits. A failed copy removes the partial workspace.
+- Workspace limits are validated as finite positive integers (unknown limit names are rejected) before any directory is created.
 - Tool paths are validated before any filesystem access. Only forward-slash relative paths made of `[A-Za-z0-9._@+-]` are accepted. Rejected: absolute paths, drive paths (`C:\x`, `C:x`), UNC and device paths, backslashes, `..`, `.` and empty segments, NTFS alternate data streams (`:`), 8.3 short names (`~`), reserved device names (`con`, `nul`, `com1`...), trailing dots and spaces, NUL, non-ASCII, and over-long or over-deep paths.
 - Resolution walks the path one segment at a time. Each segment must exist with exactly the requested case (so behavior is the same on case-insensitive Windows and case-sensitive Linux). Any symlink, junction, or other non-regular entry is rejected, and the final real path is checked to be inside the workspace root.
-- Reads and writes are limited to allowlisted text extensions, 64 KiB per file, 2 MiB total, 200 files, 20 writes per run, and bounded listing and search output.
+- Reads and writes are limited to allowlisted text extensions, 64 KiB per file, 2 MiB total, 200 files, 100 directories, 20 writes per run, and bounded search output. The `list_files` tool returns at most 200 entries and reports `truncated`.
+- Operations are serialized. Every workspace operation (list, read, search, patch, snapshot, dispose) runs one at a time in call order, so parallel tool calls cannot overrun the write, file or byte limits, lose updates, or see a half-applied patch. Tests run parallel patches against each limit.
+- Verification snapshots are complete or they fail. A snapshot walks the whole tree itself, independent of the model-facing listing cap, and throws if the tree contains a link or special file, exceeds the workspace limits, or has a file that is not readable text. It never returns a partial result. `search_files` walks the tree the same way, so the listing cap does not hide files, and it reports files it could not search in `filesSkipped`.
+- Cancellation: an operation that has not started yet is not started once the `AbortSignal` is aborted, including while waiting its turn. Patches check for cancellation again immediately before writing. Reads, list and search check between files. An operation already inside a single filesystem call is not interrupted.
 - Cleanup removes only a directory this code created, directly under its temp parent, and never follows links. Tests confirm a link to an outside directory survives workspace deletion with its contents intact.
 
 **Limits of this design.** This is path and filesystem confinement written in Node.js. It is not an OS-level sandbox.
 
 - The Node.js process keeps its full privileges. Confinement holds only for operations that go through the workspace API. Other code in the same process is not restricted by it.
 - A check followed by a use is not atomic. Another local process with write access to the temp workspace could swap a path between the check and the operation. The workspace directory is created with default permissions, so on a shared machine another local user may be able to modify it.
-- Hard links are not detected. The workspace is built from copies, and no tool creates links, so none should appear unless something outside the runtime creates one.
+- Hard-link detection relies on the link count the filesystem reports and is applied to fixtures at copy time only. A filesystem that does not report link counts would not be detected. The workspace itself is built from copies and no tool creates links.
+- Serialization is inside one Node.js process. It does not coordinate with other processes touching the same directory.
 - Case and short-name protections rely on the segment character rules and exact-case directory matching, not on filesystem-specific canonicalization.
 - Disk usage is bounded by the limits above, not by quotas. CPU time is bounded by the run timeout only.
 
@@ -45,6 +50,7 @@ Implemented in P2.
 - `apply_patch` uses exact-match replacements that must match once, applied all-or-nothing, or creates a new file that must not exist.
 - Errors returned to the model use fixed messages without absolute paths. Unexpected internal errors are replaced with a generic message.
 - Every run is bounded by a model request budget, a total token budget, a tool execution budget, an output token limit, and a wall-clock timeout. Cooperative cancellation is supported through an `AbortSignal`.
+- No tool starts once the run has been cancelled or timed out, or once the token budget is exhausted, even if the model response that requested it was already received. Such calls are recorded as rejected. A tool that is already running is not killed.
 
 ## Telemetry redaction
 

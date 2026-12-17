@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 (foundation), P1 (Sentry instrumentation and model adapter) and P2 (bounded agent runtime with restricted tools) are implemented. P2 is under review.** There is no context retrieval or provenance, no replay, no guards, and no dashboard yet. What exists:
+**Milestones P0 (foundation), P1 (Sentry instrumentation and model adapter) and P2 (bounded agent runtime with restricted tools) are implemented. P2 is under review, after a hardening pass on concurrency, snapshots and fixture validation.** There is no context retrieval or provenance, no replay, no guards, and no dashboard yet. What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
@@ -15,7 +15,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
-- P2: `runAgentTask`, a bounded coding-agent runtime that works on a disposable copy of a synthetic fixture through four restricted tools (`list_files`, `read_file`, `search_files`, `apply_patch`), with request, token and tool budgets, timeout and cancellation, structured execution records, and a demo fixture in `benchmarks/fixtures/ts-notes-demo`. It has only been run against mock models. No live P2 run has been made. Filesystem confinement is not an OS sandbox; see [docs/SECURITY.md](docs/SECURITY.md).
+- P2: `runAgentTask`, a bounded coding-agent runtime that works on a disposable copy of a synthetic fixture through four restricted tools (`list_files`, `read_file`, `search_files`, `apply_patch`), with request, token and tool budgets, timeout and cancellation, structured execution records, and a demo fixture in `benchmarks/fixtures/ts-notes-demo`. Workspace operations are serialized, and verification uses a complete snapshot or fails. It has only been run against mock models. No live P2 run has been made. Filesystem confinement is not an OS sandbox; see [docs/SECURITY.md](docs/SECURITY.md).
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
