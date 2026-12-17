@@ -20,12 +20,19 @@ Read `README.md` (status), `docs/ROADMAP.md` (current milestone), and `docs/ARCH
 
 Dependencies point downward only. Details in `docs/ARCHITECTURE.md`.
 
-- `verifier`, `context`, `telemetry`: leaf packages with no workspace dependencies. `storage` may import `context` only.
+- `verifier`, `context`, `telemetry`: leaf packages with no workspace dependencies. The verifier must never execute model-produced code: it only parses it. `storage` may import `context` only.
 - `agent` may use `context` and `telemetry`. It reaches the database only through the `ProvenanceStore` and `ContextProvider` interfaces, never through `storage`.
 - `tests/package-boundaries.test.ts` enforces these rules. Update it together with `docs/ARCHITECTURE.md` if a rule changes.
 - `autopsy` may use `agent`, `context`, `verifier`, `storage`, `telemetry`.
 - `apps/web` reads through `storage` and `autopsy` public exports only, never package internals.
 - Domain logic (`context`, `verifier`, `autopsy`) must not import Sentry, SQLite drivers, or model SDKs directly. Those live behind `telemetry`, `storage`, and `agent`.
+
+## Scenario authoring
+
+- Scenarios live in `packages/autopsy/src/lab/catalog.ts` and are sealed into `benchmarks/scenarios/*.json` with `pnpm lab:build`. Never edit the JSON by hand.
+- Nothing the model can see (item IDs, source references, tags, text, task) may reveal that an item is planted. Ground truth stays in `groundTruth` and is never passed to retrieval or the agent.
+- Every faulty scenario needs a matched clean control, and every scenario needs simulated good and bad behaviors so the verifier is tested both ways.
+- Simulated model output is never a result. Report no failure rate unless it comes from the benchmark runner with repeated real runs.
 
 ## Testing requirements
 

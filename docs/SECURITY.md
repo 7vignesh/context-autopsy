@@ -76,6 +76,14 @@ Implemented in P2.
 - Only synthetic data should be put in this store during development. The demonstration and tests use synthetic memories only. Do not point it at personal memories, private repositories, or Fossel production data.
 - Database files and results containing raw content are never committed. Committed benchmark results include metrics and hashes, not raw model outputs unless the fixtures are synthetic and the files are reviewed.
 
+## Failure laboratory safety
+
+- The verifier only parses files. It never runs, imports or evaluates model output. A test feeds it a file with `process.exit` and an infinite loop and checks that it simply returns a verdict.
+- Verification specs are validated data. Paths cannot contain `..` and regular expressions are checked when the spec is loaded.
+- Scenarios, fixtures and corpora are synthetic and hash-sealed. Cross-project retrieval is limited to namespaces that start with `synthetic-` and are explicitly enabled.
+- Stored verdicts contain expected and observed descriptions and file and line references. They are local only and are never sent to Sentry. They can mention identifiers from the synthetic fixture.
+- The live pilot (`pnpm lab:pilot`) is the only laboratory command that contacts a model. It needs a scenario ID, an explicit confirmation flag, a Sentry DSN and a Gemini key, runs at most 6 model requests, never retries quota errors and has no provider or model fallback. Tests only start it without credentials and check it refuses.
+
 ## Replay safety
 
 - Replays use disposable copies of synthetic fixtures. Replaying against real user data is not supported.
