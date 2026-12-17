@@ -43,7 +43,7 @@ Validation errors name the variable and never print its value. Whether `gemini-3
 pnpm smoke:agent
 ```
 
-This is the only command that contacts a model provider. It is never run by `pnpm test`, `pnpm validate`, or CI. The task is synthetic. The model must call the read-only tool `get_project_version` for the fixture project `atlas-demo` and answer with the version. A deterministic check then compares the tool result the runtime recorded and the final answer with the fixture value. It does not ask a model whether the answer is right.
+This is the only command that contacts a model provider. It is never run by `pnpm test`, `pnpm validate`, or CI. It requires **both** the selected provider's credentials **and** `SENTRY_DSN`. If either is missing it exits with code 2 before making any model request and lists everything that is missing. Offline code and tests keep working with disabled telemetry. The task is synthetic. The model must call the read-only tool `get_project_version` for the fixture project `atlas-demo` and answer with the version. A deterministic check then compares the tool result the runtime recorded and the final answer with the fixture value. It does not ask a model whether the answer is right.
 
 Request budget: at most 3 model requests per execution. The cap is enforced at the model boundary, SDK retries are disabled, and quota or rate-limit errors are never retried. Exit codes: `0` verified success, `1` run or verification failure, `2` invalid configuration (no request is made).
 
@@ -81,22 +81,26 @@ Metrics `context_autopsy.agent.runs`, `.duration`, `.input_tokens`, and `.output
 - Flush status is `flushed` but nothing appears: check the DSN belongs to the `context-autopsy` project, check the project's rate limits and inbound filters, wait a minute and search by trace ID, and confirm `SENTRY_TRACES_SAMPLE_RATE` is above 0.
 - Spans appear without token counts: the provider did not report usage. The run records tokens as unknown. This is expected for some providers.
 - Telemetry must be initialized before the agent package is imported. `scripts/smoke-agent.ts` does this. Any new entry point must too.
-- Sentry v11 prints a warning when `beforeSendTransaction` is set with streamed spans. This repository uses `beforeSendSpan` for that reason.
+- Sentry v11 ignores `beforeSendTransaction` with streamed spans. This repository uses `beforeSendSpan` for that reason.
+- Spans or attributes missing after an SDK upgrade: the allowlist in `redact.ts` may need the new key name.
 
 ## Privacy guarantees and limits
 
 What the code does:
 
 - Sentry input and output recording for AI calls is off at three levels: `dataCollection.genAI`, the integration's `recordInputs` and `recordOutputs`, and the AI SDK call's own `telemetry` options. SDK v11 has no `sendDefaultPii` option, so every `dataCollection` category is set explicitly: no user info, cookies, headers, HTTP bodies, query params, database data, queue arguments, stack-frame variables, or source context lines. The server name is not sent. Breadcrumbs are dropped.
-- Span, log, and metric attributes pass through a filter. Attributes whose keys indicate content (messages, prompts, inputs, outputs, tool arguments, tool results, response text) and host fingerprints (`device.*`, `os.*`, `app.*`, `culture.*`, `process.runtime.*`) are removed.
-- Every string is scrubbed for API keys, bearer tokens, DSNs, secret query parameters, the exact values of the configured secret environment variables, the home directory, and the working directory.
-- Error events drop request data and user data, truncate exception messages to 300 characters, and are scrubbed the same way.
-- Tests send canary prompts, tool arguments, tool results, a key-shaped string, a DSN, and local paths through the real SDK pipeline with an in-memory transport and assert that none appear in the outgoing items.
+- The HTTP, fetch, console, modules, and local-variable integrations are removed, so no outbound URLs, console output, or module lists are collected.
+- **Attribute allowlist.** Every span, log, and metric attribute passes through `ALLOWED_ATTRIBUTES` in `packages/telemetry/src/redact.ts`. Each permitted key is listed by its exact name with a rule for its value (a pattern, an enum, or a non-negative number). Prefixes grant nothing: `sentry.custom`, `gen_ai.usage.custom` and `context_autopsy.custom` are dropped. A permitted key whose value breaks its rule is dropped too, so free text cannot ride in a permitted key. Span names must match a plain-character pattern or become `span`.
+- **Errors carry a classification only.** The original provider error, its message, nested causes, response bodies, request values, and stack traces are never passed to Sentry. A failed run reports `AgentRunFailure: agent run failed: <class>`, for example `quota_exhausted`. As a second layer, every error event, including uncaught exceptions and events captured by other code, is rebuilt from scratch: only the outermost exception type, a redacted message, the trace context, and the `run_id` and `failure_class` tags survive. Stack traces, extra data, other contexts, user, request, breadcrumbs, and nested causes are removed. The cost is that Sentry issues have no stack traces. Use the local run output for debugging.
+- **Logs carry fixed event codes only** (`agent.run.started`, `agent.run.completed`, `agent.run.failed`) with allowlisted attributes. A log with any other message is dropped before sending. `telemetry.log` accepts only those codes.
+- **Run attributes** accept only `scenario`, `provider`, and `model`, with plain identifier values. Anything else throws before it reaches telemetry.
+- All remaining strings are also scrubbed for API keys, bearer tokens, DSNs, secret query parameters, the exact values of the configured secret environment variables, the home directory, and the working directory.
+- Tests send canary prompts, tool arguments, tool results, nested provider errors, sensitive log messages, arbitrarily named attributes, key-shaped strings, a DSN, and local paths through the real SDK pipeline into an in-memory transport and assert that none appear in the outgoing items. They also assert that required AI metadata (operation, provider, model, tokens, tool name, conversation ID, span hierarchy) is preserved.
 
 What it does not guarantee:
 
-- The filter removes known content keys and masks known secret shapes. It is a denylist, not an allowlist. A future SDK version could add a content-bearing attribute under an unrecognized key, and an unrecognized secret format would not be masked. Re-run the privacy tests when upgrading `@sentry/node` or `ai`.
-- Short error messages can still contain fragments of model or tool text. The truncation reduces but does not eliminate this.
+- The allowlist depends on the attribute names the integration emits today. If a future SDK version renames a required attribute (for example a token count key), that attribute is silently dropped and the trace loses it. The preservation tests exist to catch this. Re-run them when upgrading `@sentry/node` or `ai`.
+- Allowed values such as model names, tool names, and span names are limited by character pattern, not by meaning. Developer-chosen names are assumed not to be secret.
 - Envelope headers contain the DSN public key by protocol design. It is not treated as a secret by Sentry, and it is not removed.
 - Tool names, model names, provider names, run IDs, conversation IDs, token counts, latencies, and outcome labels are sent. The scenario fixture value and project name used by the smoke task are not.
 - The tests use a mock transport. They do not prove what the real Sentry endpoint stores.

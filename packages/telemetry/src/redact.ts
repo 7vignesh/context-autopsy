@@ -31,29 +31,106 @@ export function collectSecretValues(env: Readonly<Record<string, string | undefi
   return values;
 }
 
+type ValueRule = (value: unknown) => boolean;
+
+const matches =
+  (pattern: RegExp): ValueRule =>
+  (value) =>
+    typeof value === "string" && pattern.test(value);
+const oneOf =
+  (...allowed: string[]): ValueRule =>
+  (value) =>
+    typeof value === "string" && allowed.includes(value);
+const count: ValueRule = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+const flag: ValueRule = (value) => typeof value === "boolean";
+
+const ID = matches(/^[A-Za-z0-9_-]{1,64}$/);
+const NAME = matches(/^[A-Za-z0-9._:/-]{1,100}$/);
+const LABEL = matches(/^[a-z0-9_.-]{1,64}$/);
+const HEX_ID = matches(/^[0-9a-f]{16,32}$/);
+const VERSION = matches(/^[A-Za-z0-9._+-]{1,40}$/);
+const RELEASE = matches(/^[A-Za-z0-9._@+:/-]{1,100}$/);
+const FAILURE_CLASS = matches(/^[a-z_]{1,40}$/);
+
+/**
+ * The complete set of span, log, and metric attributes allowed to leave the process.
+ * Each key is listed explicitly with a rule for its value, so a new or unexpected
+ * attribute is dropped even if it uses a `sentry.`, `gen_ai.usage.` or `context_autopsy.`
+ * prefix. A value that fails its rule is dropped too.
+ */
+export const ALLOWED_ATTRIBUTES: Readonly<Record<string, ValueRule>> = Object.freeze({
+  // Sentry trace structure
+  "sentry.op": LABEL,
+  "sentry.origin": LABEL,
+  "sentry.release": RELEASE,
+  "sentry.environment": matches(/^[A-Za-z0-9._-]{1,64}$/),
+  "sentry.segment.id": HEX_ID,
+  "sentry.segment.name": matches(/^[A-Za-z0-9_.: -]{1,100}$/),
+  "sentry.segment.name.source": LABEL,
+  "sentry.sample_rate": count,
+  "sentry.trace_lifecycle": LABEL,
+  "sentry.sdk.name": matches(/^[A-Za-z0-9._-]{1,60}$/),
+  "sentry.sdk.version": VERSION,
+  "sentry.timestamp.sequence": count,
+  // Sentry AI semantic conventions
+  "gen_ai.operation.name": LABEL,
+  "gen_ai.provider.name": NAME,
+  "gen_ai.system": NAME,
+  "gen_ai.request.model": NAME,
+  "gen_ai.response.model": NAME,
+  "gen_ai.request.max_tokens": count,
+  "gen_ai.conversation.id": ID,
+  "gen_ai.tool.name": matches(/^[A-Za-z0-9_.-]{1,64}$/),
+  "gen_ai.tool.call.id": matches(/^[A-Za-z0-9_.:-]{1,100}$/),
+  "gen_ai.response.streaming": flag,
+  "gen_ai.response.finish_reasons": matches(/^\[("[a-z_-]{1,30}"(,"[a-z_-]{1,30}"){0,4})?\]$/),
+  "gen_ai.usage.input_tokens": count,
+  "gen_ai.usage.output_tokens": count,
+  "gen_ai.usage.total_tokens": count,
+  "gen_ai.usage.input_tokens.cached": count,
+  "gen_ai.usage.output_tokens.reasoning": count,
+  // Vercel AI integration metadata
+  "vercel.ai.model.provider": NAME,
+  "vercel.ai.operationId": matches(/^[A-Za-z0-9_.]{1,60}$/),
+  "vercel.ai.settings.maxRetries": count,
+  // Context Autopsy run metadata
+  "context_autopsy.run_id": ID,
+  "context_autopsy.conversation_id": ID,
+  "context_autopsy.scenario": NAME,
+  "context_autopsy.provider": NAME,
+  "context_autopsy.model": NAME,
+  "context_autopsy.outcome": oneOf("success", "failure"),
+  "context_autopsy.verification": oneOf("passed", "failed", "not_run"),
+  "context_autopsy.failure_class": FAILURE_CLASS,
+  "context_autopsy.model_calls": count,
+  "context_autopsy.tool_calls": count,
+  "context_autopsy.usage.known": flag,
+  "context_autopsy.usage.input_tokens": count,
+  "context_autopsy.usage.output_tokens": count,
+  "context_autopsy.usage.total_tokens": count,
+  "context_autopsy.cost.estimated_usd": count,
+  "context_autopsy.cost.kind": oneOf("estimated"),
+  // Metric and log dimensions
+  status: oneOf("success", "failure"),
+  verification: oneOf("passed", "failed", "not_run"),
+});
+
+/** Run attributes callers may attach. Anything else is rejected before it reaches telemetry. */
+export const RUN_ATTRIBUTE_KEYS = ["scenario", "provider", "model"] as const;
+
+export function isValidRunAttribute(key: string, value: unknown): boolean {
+  return (RUN_ATTRIBUTE_KEYS as readonly string[]).includes(key) && NAME(value);
+}
+
+const SAFE_SPAN_NAME = /^[A-Za-z0-9_.:/ -]{1,120}$/;
+
 export interface Scrubber {
   scrubString(value: string): string;
-  scrubDeep<T>(value: T): T;
-  scrubAttributes(attributes: Record<string, unknown>): Record<string, unknown>;
+  /** Keeps only explicitly allowed attributes whose values pass their rule. */
+  sanitizeAttributes(attributes: Record<string, unknown>): Record<string, unknown>;
+  sanitizeSpanName(name: string): string;
 }
-
-/** Host and runtime fingerprint attributes the SDK adds to the root span. Not needed for agent debugging. */
-const HOST_KEY_PREFIXES = ["device.", "culture.", "app.", "os.", "process.runtime."];
-
-const SAFE_KEY_PREFIXES = ["sentry.", "gen_ai.usage.", "context_autopsy."];
-
-const CONTENT_KEY =
-  /(^|[._])(messages?|prompts?|inputs?|outputs?|arguments|args|results?|text|content|instructions|system_instructions|tool_calls?|object|body|query)([._]|$)/i;
-
-/** True when an attribute must be dropped: it can carry prompts, tool payloads, or host fingerprints. */
-export function isContentKey(key: string): boolean {
-  if (HOST_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) return true;
-  if (SAFE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) return false;
-  if (/^(ai|vercel\.ai)\.(prompt|response|toolCall|settings\.headers)/.test(key)) return true;
-  return CONTENT_KEY.test(key);
-}
-
-const MAX_DEPTH = 12;
 
 export function createScrubber(secretValues: readonly string[] = []): Scrubber {
   const literals = [...new Set(secretValues.filter((v) => v.length >= 8))].sort(
@@ -74,38 +151,30 @@ export function createScrubber(secretValues: readonly string[] = []): Scrubber {
     for (const dir of privateDirs) {
       out = out.split(dir).join("<dir>").split(dir.replaceAll("\\", "/")).join("<dir>");
     }
-    out = out.replace(WINDOWS_USER_DIR, "<user-dir>").replace(POSIX_USER_DIR, "<user-dir>");
-    return out;
+    return out.replace(WINDOWS_USER_DIR, "<user-dir>").replace(POSIX_USER_DIR, "<user-dir>");
   }
 
-  function scrubDeep<T>(value: T, depth = 0): T {
-    if (typeof value === "string") return scrubString(value) as T;
-    if (value === null || typeof value !== "object") return value;
-    if (depth >= MAX_DEPTH) return REDACTED as T;
-    if (Array.isArray(value)) return value.map((item) => scrubDeep(item, depth + 1)) as T;
-    const out: Record<string, unknown> = {};
-    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = scrubDeep(inner, depth + 1);
-    }
-    return out as T;
-  }
-
-  function scrubAttributes(attributes: Record<string, unknown>): Record<string, unknown> {
+  function sanitizeAttributes(attributes: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [key, raw] of Object.entries(attributes)) {
-      if (isContentKey(key)) continue;
+      const rule = Object.hasOwn(ALLOWED_ATTRIBUTES, key) ? ALLOWED_ATTRIBUTES[key] : undefined;
+      if (rule === undefined) continue;
       // Streamed spans serialize attributes as { value, type }.
-      if (raw !== null && typeof raw === "object" && "value" in raw) {
-        const typed = raw as { value: unknown };
-        out[key] = { ...raw, value: scrubDeep(typed.value) };
-      } else {
-        out[key] = scrubDeep(raw);
-      }
+      const typed = raw !== null && typeof raw === "object" && "value" in raw;
+      const value: unknown = typed ? (raw as { value: unknown }).value : raw;
+      if (!rule(value)) continue;
+      const safe = typeof value === "string" ? scrubString(value) : value;
+      out[key] = typed ? { ...(raw as object), value: safe } : safe;
     }
     return out;
   }
 
-  return { scrubString, scrubDeep: (value) => scrubDeep(value), scrubAttributes };
+  function sanitizeSpanName(name: string): string {
+    const scrubbed = scrubString(name);
+    return SAFE_SPAN_NAME.test(scrubbed) ? scrubbed : "span";
+  }
+
+  return { scrubString, sanitizeAttributes, sanitizeSpanName };
 }
 
 function safeHome(): string | undefined {

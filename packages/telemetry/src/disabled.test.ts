@@ -42,6 +42,6 @@ describe("disabled telemetry", () => {
       initTelemetry({ enabled: false, tracesSampleRate: 1, environment: "other", release: "t" }),
     ).toBe(telemetry);
     expect(getTelemetry()).toBe(telemetry);
-    expect(() => telemetry.log("info", "ignored")).not.toThrow();
+    expect(() => telemetry.log("info", "agent.run.started")).not.toThrow();
   });
 });

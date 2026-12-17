@@ -1,12 +1,12 @@
 import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
-import { REDACTED, collectSecretValues, createScrubber, isContentKey } from "./redact.js";
+import { ALLOWED_ATTRIBUTES, REDACTED, collectSecretValues, createScrubber } from "./redact.js";
 
 const googleKey = `AIza${"y".repeat(35)}`;
 const openaiKey = `sk-${"z".repeat(30)}`;
 const dsn = `https://${"cd34".repeat(8)}@o0.ingest.sentry.io/1`;
 
-describe("createScrubber", () => {
+describe("createScrubber.scrubString", () => {
   const scrubber = createScrubber([]);
 
   it("masks key-shaped values, bearer tokens, DSNs and query secrets", () => {
@@ -36,55 +36,84 @@ describe("createScrubber", () => {
     expect(out).not.toContain(homedir());
     expect(out).not.toContain("someone");
   });
+});
 
-  it("scrubs nested values without mutating the input", () => {
-    const input = { a: [`token ${googleKey}`], b: { c: 1 } };
-    const out = scrubber.scrubDeep(input);
-    expect(JSON.stringify(out)).not.toContain(googleKey);
-    expect(input.a[0]).toContain(googleKey);
-    expect(out.b.c).toBe(1);
+describe("attribute allowlist", () => {
+  const scrubber = createScrubber([]);
+
+  it("keeps required AI and Context Autopsy attributes with valid values", () => {
+    const input = {
+      "sentry.op": { value: "gen_ai.generate_content", type: "string" },
+      "sentry.origin": "auto.ai.vercelai",
+      "gen_ai.operation.name": "generate_content",
+      "gen_ai.request.model": { value: "gemini-3.1-flash-lite", type: "string" },
+      "gen_ai.provider.name": "google.generative-ai",
+      "gen_ai.usage.input_tokens": { value: 5, type: "integer" },
+      "gen_ai.usage.output_tokens": 3,
+      "gen_ai.conversation.id": "conv-1",
+      "gen_ai.tool.name": "get_project_version",
+      "gen_ai.response.finish_reasons": '["tool-calls"]',
+      "context_autopsy.run_id": "run-1",
+      "context_autopsy.failure_class": "quota_exhausted",
+      "context_autopsy.usage.known": true,
+    };
+    expect(scrubber.sanitizeAttributes(input)).toEqual(input);
   });
 
-  it("drops content attributes and scrubs typed attribute values", () => {
-    const out = scrubber.scrubAttributes({
-      "gen_ai.input.messages": "secret prompt",
-      "gen_ai.output.messages": "secret answer",
-      "gen_ai.tool.call.arguments": "{}",
-      "gen_ai.tool.call.result": "{}",
-      "gen_ai.system_instructions": "x",
-      "ai.prompt": "x",
-      "device.cpu_description": "cpu",
-      "gen_ai.usage.input_tokens": { value: 5, type: "integer" },
-      "gen_ai.request.model": { value: `m ${googleKey}`, type: "string" },
-      "context_autopsy.run_id": "r1",
+  it("drops unknown attributes even under allowed prefixes", () => {
+    const out = scrubber.sanitizeAttributes({
+      "sentry.custom": "leak",
+      "sentry.op": "ok",
+      "gen_ai.usage.custom": "leak",
+      "gen_ai.usage.input_tokens": 1,
+      "context_autopsy.custom": "leak",
+      "context_autopsy.run_id": "run-1",
+      "custom.note": "leak",
+      "gen_ai.input.messages": "leak",
+      "gen_ai.tool.call.arguments": "leak",
+      "device.cpu_description": "leak",
+      __proto__: "leak",
     });
     expect(Object.keys(out).sort()).toEqual([
       "context_autopsy.run_id",
-      "gen_ai.request.model",
       "gen_ai.usage.input_tokens",
+      "sentry.op",
     ]);
+  });
+
+  it("drops allowed keys whose values break the rule, so content cannot hide in them", () => {
+    const out = scrubber.sanitizeAttributes({
+      "gen_ai.request.model": "a model name with spaces and secret words",
+      "gen_ai.tool.name": "x".repeat(200),
+      "gen_ai.usage.input_tokens": "5",
+      "gen_ai.usage.output_tokens": -1,
+      "context_autopsy.run_id": "has spaces!",
+      "context_autopsy.failure_class": "Free text with details",
+      "context_autopsy.outcome": "something else",
+      "sentry.op": { value: "UPPER and spaces", type: "string" },
+    });
+    expect(out).toEqual({});
+  });
+
+  it("does not let secrets through allowed keys", () => {
+    const out = scrubber.sanitizeAttributes({ "gen_ai.request.model": googleKey });
     expect(JSON.stringify(out)).not.toContain(googleKey);
+  });
+
+  it("allowlists exact keys only", () => {
+    for (const key of Object.keys(ALLOWED_ATTRIBUTES)) {
+      expect(key).not.toMatch(/\*|messages|prompt|arguments/);
+    }
   });
 });
 
-describe("isContentKey", () => {
-  it("keeps token usage and tool names, drops message and payload keys", () => {
-    for (const key of [
-      "gen_ai.usage.input_tokens",
-      "gen_ai.tool.name",
-      "gen_ai.request.model",
-      "sentry.op",
-    ]) {
-      expect(isContentKey(key), key).toBe(false);
-    }
-    for (const key of [
-      "gen_ai.request.messages",
-      "gen_ai.response.text",
-      "gen_ai.tool.input",
-      "gen_ai.tool.output",
-    ]) {
-      expect(isContentKey(key), key).toBe(true);
-    }
+describe("sanitizeSpanName", () => {
+  it("keeps plain names and replaces names with unsafe characters", () => {
+    const scrubber = createScrubber([]);
+    expect(scrubber.sanitizeSpanName("generate_content gemini-3.1-flash-lite")).toBe(
+      "generate_content gemini-3.1-flash-lite",
+    );
+    expect(scrubber.sanitizeSpanName('POST https://x.test/?q="secret text"')).toBe("span");
   });
 });
 

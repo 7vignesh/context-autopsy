@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createCaptureTransport, initTelemetry } from "@context-autopsy/telemetry";
+import { APICallError } from "ai";
+import {
+  ALLOWED_ATTRIBUTES,
+  createCaptureTransport,
+  initTelemetry,
+} from "@context-autopsy/telemetry";
 import { SMOKE_FIXTURE, SMOKE_TOOL_NAME, runSmoke } from "./smoke.js";
 import { scriptedModel } from "./test-helpers.js";
 
@@ -126,7 +131,7 @@ describe("agent telemetry through the Sentry Vercel AI integration", () => {
     expect(payload).not.toContain(process.cwd().replaceAll("\\", "\\\\"));
     for (const span of spans()) {
       for (const key of Object.keys(span.attributes)) {
-        expect(key, key).not.toMatch(/messages|prompt|arguments|\.input$|\.output$|response\.text/);
+        expect(Object.hasOwn(ALLOWED_ATTRIBUTES, key), key).toBe(true);
       }
     }
   });
@@ -149,5 +154,40 @@ describe("agent telemetry through the Sentry Vercel AI integration", () => {
     expect(attr(run!, "context_autopsy.failure_class")).toBe("verification_failed");
     expect(attr(run!, "context_autopsy.usage.known")).toBe(false);
     expect(attr(run!, "context_autopsy.usage.input_tokens")).toBeUndefined();
+  });
+
+  it("replaces nested provider errors with a failure classification in the real pipeline", async () => {
+    const providerError = new APICallError({
+      message: `You exceeded your current quota. CANARY-PROVIDER-MSG ${fakeKey}`,
+      url: `https://example.invalid/v1?key=${fakeKey}`,
+      requestBodyValues: { contents: "CANARY-PROMPT-BODY" },
+      statusCode: 429,
+      responseBody: '{"error":{"message":"CANARY-RESPONSE-BODY","status":"RESOURCE_EXHAUSTED"}}',
+      isRetryable: true,
+      cause: new Error("CANARY-NESTED-CAUSE"),
+    });
+    const before = capture.envelopes.length;
+    const summary = await runSmoke({
+      model: scriptedModel([{ error: providerError }]),
+      provider: "mock.provider",
+      modelName: "mock-model",
+      telemetry,
+      maxOutputTokens: 256,
+      timeoutMs: 5_000,
+      runId: "run-tele-quota",
+    });
+    expect(summary).toMatchObject({ ok: false, failureClass: "quota_exhausted", modelCalls: 1 });
+    await telemetry.flush();
+
+    const payload = JSON.stringify(
+      (capture.envelopes.slice(before) as [unknown, unknown][]).map((e) => e[1]),
+    );
+    expect(payload).not.toContain("CANARY");
+    expect(payload).not.toContain(fakeKey);
+    expect(payload).not.toContain("exceeded your current quota");
+    expect(payload).not.toContain("stacktrace");
+    expect(payload).toContain("agent run failed: quota_exhausted");
+    const run = spans().find((s) => attr(s, "context_autopsy.run_id") === "run-tele-quota");
+    expect(attr(run!, "context_autopsy.failure_class")).toBe("quota_exhausted");
   });
 });

@@ -10,7 +10,9 @@ import {
   loadTelemetryConfig,
   TelemetryConfigError,
 } from "@context-autopsy/telemetry";
-import type { Telemetry } from "@context-autopsy/telemetry";
+import type { Telemetry, TelemetryConfig } from "@context-autopsy/telemetry";
+import { smokePreflightIssues } from "./smoke-preflight.js";
+import type { LlmConfigCheck } from "./smoke-preflight.js";
 import type { LlmConfig } from "@context-autopsy/agent";
 
 const ENV_FILE = ".env";
@@ -24,26 +26,38 @@ function fail(message: string, issues: readonly string[] = []): never {
 // loadEnvFile never overrides variables that are already set in the environment.
 if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 
-let telemetry: Telemetry;
+let telemetryConfig: TelemetryConfig;
 try {
-  telemetry = initTelemetry(loadTelemetryConfig(process.env));
+  telemetryConfig = loadTelemetryConfig(process.env);
 } catch (error) {
   if (error instanceof TelemetryConfigError) fail("invalid telemetry configuration", error.issues);
   throw error;
 }
 
+// With no DSN, telemetry stays uninitialized. The agent package is still loaded so that the
+// provider credentials can be validated and every missing item is reported together.
+const telemetry: Telemetry | undefined = telemetryConfig.enabled
+  ? initTelemetry(telemetryConfig)
+  : undefined;
+
 const { LlmConfigError, SMOKE_MAX_MODEL_CALLS, createLanguageModel, loadLlmConfig, runSmoke } =
   await import("@context-autopsy/agent");
 
-let config: LlmConfig;
+let config: LlmConfig | undefined;
+let llmCheck: LlmConfigCheck = { ok: true };
 try {
   config = loadLlmConfig(process.env);
 } catch (error) {
-  await telemetry.shutdown(1000);
-  if (error instanceof LlmConfigError) fail("invalid LLM configuration", error.issues);
-  throw error;
+  if (!(error instanceof LlmConfigError)) throw error;
+  llmCheck = { ok: false, issues: error.issues };
 }
 
+// No model request may be made unless this list is empty.
+const issues = smokePreflightIssues(telemetryConfig, llmCheck);
+if (issues.length > 0 || telemetry === undefined || config === undefined) {
+  await telemetry?.shutdown(1000);
+  fail("configuration is incomplete; no model request was made", issues);
+}
 const unknown = (value: number | undefined): string =>
   value === undefined ? "unknown" : String(value);
 
@@ -61,7 +75,7 @@ const flush = await telemetry.flush();
 console.log("");
 console.log("Smoke test summary");
 console.log(`  Run ID:             ${summary.runId}`);
-console.log(`  Trace ID:           ${summary.traceId ?? "unavailable (telemetry disabled)"}`);
+console.log(`  Trace ID:           ${summary.traceId ?? "unavailable"}`);
 console.log(`  Provider / model:   ${summary.provider} / ${summary.model}`);
 console.log(`  Model calls:        ${unknown(summary.modelCalls)}`);
 console.log(`  Tool calls:         ${unknown(summary.toolCalls)}`);

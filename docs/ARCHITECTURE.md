@@ -89,7 +89,7 @@ An LLM judge may add information to a report. It cannot be the only basis for a 
 - `@sentry/node` initialized from environment variables only. No DSN means Sentry is disabled and everything else still works.
 - Model and tool spans come from the Sentry Vercel AI integration (`@sentry/node` 11.x with `ai` 7.x). This repository adds one parent `agent run` span for run IDs and verified outcomes. Retrieval, verification, and replay spans arrive with their milestones.
 - Span attributes carry identifiers, hashes, counts, token usage, latency, model name, verdict, and condition names. They do not carry prompts, completions, memory text, source code, or file paths from user machines.
-- Redaction happens in `telemetry` through `beforeSend`, `beforeSendSpan`, `beforeSendLog`, and `beforeSendMetric` hooks. It removes known content-bearing and host-fingerprint attributes and masks known secret shapes. This is a denylist, so unrecognized attributes pass through. The SDK's own data collection is also switched off explicitly. Details and limits: [SENTRY.md](SENTRY.md).
+- Redaction happens in `telemetry` through `beforeSend`, `beforeSendSpan`, `beforeSendLog`, and `beforeSendMetric` hooks. Attributes are filtered through an explicit allowlist of exact keys with value rules, errors are reduced to a failure classification, and logs carry fixed event codes only. The SDK's own data collection is also switched off explicitly. Details and limits: [SENTRY.md](SENTRY.md).
 - Full content stays in local SQLite and is linked to Sentry traces by trace ID.
 - Opt-in content capture, if ever added, must be explicit and documented in SECURITY.md.
 

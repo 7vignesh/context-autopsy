@@ -13,7 +13,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - A small test suite for repository invariants (layout, `.env` handling, secret-shaped literals).
 - A GitHub Actions workflow that runs install, lint, format check, typecheck, and tests on Ubuntu and Windows.
 - The specification documents in `docs/`.
-- P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification. See [docs/SENTRY.md](docs/SENTRY.md).
+- P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
 P1 is verified offline only: the automated tests use mock models, a fake HTTP endpoint, and an in-memory Sentry transport. A live Gemini call and a trace in the Sentry dashboard are **not yet verified**. They need your own credentials, and `docs/SENTRY.md` tracks them as pending.
 
