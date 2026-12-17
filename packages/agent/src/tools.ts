@@ -100,11 +100,15 @@ export function createWorkspaceRegistry(workspace: Workspace): ToolRegistry {
       tool: tool({
         description: "Read a text file from the project, optionally a line range.",
         inputSchema: readFileInput,
-        execute: async (input) =>
-          workspace.read(input.path, {
-            ...(input.startLine !== undefined ? { startLine: input.startLine } : {}),
-            ...(input.endLine !== undefined ? { endLine: input.endLine } : {}),
-          }),
+        execute: async (input, { abortSignal }) =>
+          workspace.read(
+            input.path,
+            {
+              ...(input.startLine !== undefined ? { startLine: input.startLine } : {}),
+              ...(input.endLine !== undefined ? { endLine: input.endLine } : {}),
+            },
+            abortSignal,
+          ),
       }),
       summarize: (input: z.infer<typeof readFileInput>) => ({ path: input.path }),
     },
@@ -133,11 +137,17 @@ export function createWorkspaceRegistry(workspace: Workspace): ToolRegistry {
         description:
           "Edit an existing file with exact-match replacements (edits), or create a new file (newFileContent). Provide exactly one of the two.",
         inputSchema: applyPatchInput,
-        execute: async (input) =>
-          workspace.patch(input.path, {
-            ...(input.edits !== undefined ? { edits: input.edits } : {}),
-            ...(input.newFileContent !== undefined ? { newFileContent: input.newFileContent } : {}),
-          }),
+        execute: async (input, { abortSignal }) =>
+          workspace.patch(
+            input.path,
+            {
+              ...(input.edits !== undefined ? { edits: input.edits } : {}),
+              ...(input.newFileContent !== undefined
+                ? { newFileContent: input.newFileContent }
+                : {}),
+            },
+            abortSignal,
+          ),
       }),
       summarize: (input: z.infer<typeof applyPatchInput>) => ({
         path: input.path,

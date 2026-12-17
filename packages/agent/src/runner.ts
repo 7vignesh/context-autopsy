@@ -116,9 +116,18 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
 
   let modelCalls = 0;
   const perCallUsage: NormalizedUsage[] = [];
-  const history: ToolExecutionRecord[] = [];
+  // Slots are claimed in the order tool calls start, so indices are stable even when parallel
+  // calls finish out of order.
+  const slots: (ToolExecutionRecord | undefined)[] = [];
+  let nextIndex = 0;
   let toolStarts = 0;
   let toolBudgetHit = false;
+  const currentHistory = (): ToolExecutionRecord[] =>
+    slots.filter((record): record is ToolExecutionRecord => record !== undefined);
+
+  const timeoutSignal = AbortSignal.timeout(limits.timeoutMs);
+  const signal =
+    options.signal === undefined ? timeoutSignal : AbortSignal.any([timeoutSignal, options.signal]);
 
   const knownTokens = (): number | undefined => {
     const total = sumUsage(perCallUsage).totalTokens;
@@ -177,7 +186,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
       ...original,
       execute: async (input: never, callOptions: never) => {
         const started = performance.now();
-        const index = history.length + 1;
+        const index = ++nextIndex; // Claimed synchronously at start.
         const toolCallId = (callOptions as { toolCallId?: string }).toolCallId;
         let summary: ToolSummary = {};
         try {
@@ -186,7 +195,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           summary = {};
         }
         const record = (status: ToolExecutionRecord["status"], errorCode?: string): void => {
-          history.push({
+          slots[index - 1] = {
             index,
             toolCallId,
             toolName: name,
@@ -194,8 +203,18 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
             errorCode,
             durationMs: Math.round(performance.now() - started),
             summary,
-          });
+          };
         };
+        // No tool starts after cancellation, timeout, or token exhaustion, even if the model
+        // asked for it in a response that was already received.
+        if (signal.aborted) {
+          record("rejected", "cancelled");
+          throw new ToolRejectedError("cancelled", "The run was cancelled");
+        }
+        if (tokenBudgetReached()) {
+          record("rejected", "token_budget");
+          throw new ToolRejectedError("token_budget", "Token budget exhausted; no more tool calls");
+        }
         if (limits.maxToolCalls !== undefined && toolStarts >= limits.maxToolCalls) {
           toolBudgetHit = true;
           record("rejected", "tool_budget");
@@ -224,10 +243,6 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
     } as unknown as Tool) as Tool;
   }
 
-  const timeoutSignal = AbortSignal.timeout(limits.timeoutMs);
-  const signal =
-    options.signal === undefined ? timeoutSignal : AbortSignal.any([timeoutSignal, options.signal]);
-
   const started = performance.now();
   try {
     const result = await generateText({
@@ -248,7 +263,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
 
     const toolCalls: ToolCallRecord[] = [];
     const toolOutputs: { toolName: string; output: unknown }[] = [];
-    const seen = new Set(history.map((h) => h.toolCallId));
+    const seen = new Set(currentHistory().map((h) => h.toolCallId));
     for (const step of result.steps) {
       for (const part of step.content) {
         if (part.type === "tool-result") {
@@ -262,15 +277,17 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           toolCalls.push({ toolCallId: part.toolCallId, toolName: part.toolName, status: "error" });
           if (!seen.has(part.toolCallId)) {
             // The call never reached our wrapper: unknown tool or arguments that failed validation.
-            history.push({
-              index: history.length + 1,
+            // Never started, so indexed after every call that did start, in discovery order.
+            const index = ++nextIndex;
+            slots[index - 1] = {
+              index,
               toolCallId: part.toolCallId,
               toolName: part.toolName,
               status: "rejected",
               errorCode: "invalid_arguments",
               durationMs: 0,
               summary: {},
-            });
+            };
           }
         }
       }
@@ -301,7 +318,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
       modelCalls,
       toolCalls,
       toolOutputs,
-      toolHistory: history,
+      toolHistory: currentHistory(),
       tokens: { limit: limits.maxTotalTokens, used, overshoot },
       usage: sumUsage(perCallUsage),
       latencyMs: Math.round(performance.now() - started),
@@ -315,7 +332,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
     throw new AgentError(failureClass, `Agent run failed: ${failureClass}`, {
       cause: error,
       modelCalls,
-      toolHistory: history,
+      toolHistory: currentHistory(),
       usage: sumUsage(perCallUsage),
     });
   }
