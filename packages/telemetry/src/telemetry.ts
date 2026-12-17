@@ -35,6 +35,18 @@ export interface RunOutcome {
   readonly verification?: "passed" | "failed" | "not_run";
   readonly modelCalls?: number;
   readonly toolCalls?: number;
+  readonly filesChanged?: number;
+  /** Why the run stopped. Must be one of the fixed values accepted by the attribute allowlist. */
+  readonly stopReason?:
+    | "completed"
+    | "model_call_budget"
+    | "token_budget"
+    | "tool_budget"
+    | "output_limit"
+    | "other"
+    | "error";
+  /** True when the final request pushed total tokens past the configured budget. */
+  readonly tokenBudgetOvershoot?: boolean;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly totalTokens?: number;
@@ -375,6 +387,12 @@ export function outcomeAttributes(outcome: RunOutcome): Record<string, string | 
   }
   if (outcome.modelCalls !== undefined) attrs["context_autopsy.model_calls"] = outcome.modelCalls;
   if (outcome.toolCalls !== undefined) attrs["context_autopsy.tool_calls"] = outcome.toolCalls;
+  if (outcome.filesChanged !== undefined)
+    attrs["context_autopsy.files_changed"] = outcome.filesChanged;
+  if (outcome.stopReason !== undefined) attrs["context_autopsy.stop_reason"] = outcome.stopReason;
+  if (outcome.tokenBudgetOvershoot !== undefined) {
+    attrs["context_autopsy.token_budget_overshoot"] = outcome.tokenBudgetOvershoot;
+  }
 
   const tokensKnown = outcome.inputTokens !== undefined && outcome.outputTokens !== undefined;
   attrs["context_autopsy.usage.known"] = tokensKnown;
