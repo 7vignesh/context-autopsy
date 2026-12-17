@@ -1,3 +1,5 @@
 # benchmarks/fixtures
 
-Placeholder. Not implemented in P0. See docs/ROADMAP.md for the milestone that populates it.
+Synthetic projects used as disposable agent workspaces. Every fixture must contain `fixture.json` with `"synthetic": true`. Fixtures are copied, never modified, and are excluded from lint and formatting.
+
+- `ts-notes-demo`: a tiny TypeScript text-helper library used by the P2 demo task and tests.

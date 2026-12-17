@@ -4,3 +4,4 @@ dist
 .next
 coverage
 benchmarks/results
+benchmarks/fixtures

@@ -38,15 +38,41 @@ These rules should be enforced by a lint rule or test once P1 adds real imports.
 
 ## Agent execution lifecycle
 
-1. Load a scenario and materialize its fixture into a fresh temporary directory.
-2. Retrieve context items for the task. Record each as a provenance entry.
-3. Assemble the prompt. Retrieved items are inserted as delimited, labeled data.
-4. Run the model and tool loop with a step limit. Tools are restricted to the fixture directory.
-5. Collect the outcome (answer and fixture state).
-6. Run the independent verifier. Store the verdict.
-7. Dispose of the fixture directory.
+Implemented in P2 as `runAgentTask` (`packages/agent/src/runtime.ts`) on top of the bounded loop in `runner.ts`.
 
-Each stage is a Sentry span. A model or tool error is a normal error. A verifier failure on an otherwise successful run is the silent-failure signal.
+1. Validate the task (instructions, optional system instructions, fixture path) and the limits.
+2. Create a disposable workspace by copying the synthetic fixture (see SECURITY.md).
+3. Build the tool registry for that workspace: `list_files`, `read_file`, `search_files`, `apply_patch`.
+4. Run the model and tool loop under a model request budget, a total token budget, a tool execution budget, and a wall-clock timeout, with cooperative cancellation. The model is injected, so tests use mocks.
+5. Collect a structured result: status, failure class, stop reason, final text, model and tool counts, per-call tool history, files changed, usage, token budget report, and verification.
+6. Run the caller's deterministic `verify` function on a complete snapshot of the final workspace files. If the snapshot cannot be completed, the run fails with `workspace_error`. Verification never runs on a partial snapshot.
+7. Delete the workspace in a `finally` block, then report `workspaceCleanedUp`.
+
+Context retrieval and provenance (P3) will add a step between 2 and 4.
+
+Each stage runs inside the Sentry `agent run` span. Model and tool spans come from the Sentry integration. A model or tool error is a normal error. A verifier failure on an otherwise finished run is the silent-failure signal.
+
+### Tool history
+
+Each tool call gets an index when it starts, so indices are unique and increase in start order even when parallel calls finish out of order. Calls rejected before running (invalid arguments) are indexed after the calls that started, in the order they were found.
+
+### Budgets
+
+| Budget          | Enforcement                                                                                                                                                                 | On exhaustion                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Model requests  | Counted at the model boundary. A request over the limit is never sent. SDK retries are off.                                                                                 | `stopReason model_call_budget`, failure `request_budget_exceeded` |
+| Tool executions | Counted before each tool starts. Extra calls, including others in the same model response, are rejected, then the loop stops.                                               | `stopReason tool_budget`, failure `tool_budget_exceeded`          |
+| Total tokens    | Provider-reported input plus output tokens, summed after each request. Checked before each new request.                                                                     | `stopReason token_budget`, failure `token_budget_exceeded`        |
+| Wall clock      | One timeout signal for the whole run, passed to the model call and to tools.                                                                                                | failure `timeout`                                                 |
+| Cancellation    | Caller `AbortSignal`, checked before start, by the model call, before each tool starts, and in workspace operations (before they start, between files, and before a write). | failure `cancelled`                                               |
+
+**Final request and the token budget.** A request's input size is not known before it is sent, and the provider does not stop mid-response at our limit, so the request that crosses the budget cannot be prevented. The rules are:
+
+- Before each request the runtime caps `maxOutputTokens` to the remaining budget (at least 1), which limits overshoot from output.
+- The request that crosses the budget is allowed to finish and its usage is recorded. `tokens.overshoot` is true and the telemetry flag `token_budget_overshoot` is set.
+- No tool runs after the budget is exhausted. Tool calls requested by the response that crossed it are recorded as rejected (`token_budget`) and not executed.
+- If that request finished the task on its own (no tool calls), the run completes normally. If it requested tool calls, those calls are rejected, the run stops with `token_budget_exceeded`, and no further request is sent.
+- If the provider reports no usage, the token budget cannot be enforced. `tokens.used` is `undefined`, and the budget has no effect. The other budgets still apply.
 
 ## Context provenance model
 
@@ -87,6 +113,7 @@ An LLM judge may add information to a report. It cannot be the only basis for a 
 ## Sentry instrumentation strategy
 
 - `@sentry/node` initialized from environment variables only. No DSN means Sentry is disabled and everything else still works.
+- P2 adds the run attributes `files_changed`, `stop_reason`, and `token_budget_overshoot`, each with an exact-key rule in the allowlist.
 - Model and tool spans come from the Sentry Vercel AI integration (`@sentry/node` 11.x with `ai` 7.x). This repository adds one parent `agent run` span for run IDs and verified outcomes. Retrieval, verification, and replay spans arrive with their milestones.
 - Span attributes carry identifiers, hashes, counts, token usage, latency, model name, verdict, and condition names. They do not carry prompts, completions, memory text, source code, or file paths from user machines.
 - Redaction happens in `telemetry` through `beforeSend`, `beforeSendSpan`, `beforeSendLog`, and `beforeSendMetric` hooks. Attributes are filtered through an explicit allowlist of exact keys with value rules, errors are reduced to a failure classification, and logs carry fixed event codes only. The SDK's own data collection is also switched off explicitly. Details and limits: [SENTRY.md](SENTRY.md).

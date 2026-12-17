@@ -24,6 +24,9 @@ function fakeRun(overrides: Partial<AgentRunResult>): AgentRunResult {
   return {
     text: version,
     finishReason: "stop",
+    stopReason: "completed",
+    toolHistory: [],
+    tokens: { limit: undefined, used: 2, overshoot: false },
     modelCalls: 2,
     toolCalls: [{ toolCallId: "1", toolName: SMOKE_TOOL_NAME, status: "success" }],
     toolOutputs: [{ toolName: SMOKE_TOOL_NAME, output: { architectureVersion: version } }],

@@ -3,6 +3,10 @@ import { MockLanguageModelV3 } from "ai/test";
 
 export interface ScriptedResponse {
   readonly toolCall?: { readonly name: string; readonly input: unknown };
+  /** Several tool calls in one model response. Takes precedence over `toolCall`. */
+  readonly toolCalls?: readonly { readonly name: string; readonly input: unknown }[];
+  /** Runs after the response is produced and before it is returned, for example to abort a signal. */
+  readonly beforeReturn?: () => void;
   readonly text?: string;
   /** Omit to report no token usage at all. */
   readonly usage?: { readonly input: number; readonly output: number };
@@ -32,16 +36,17 @@ export function scriptedModel(responses: readonly ScriptedResponse[], modelId = 
       index += 1;
       if (response === undefined) throw new Error("scriptedModel needs at least one response");
       if (response.error !== undefined) throw response.error;
-      if (response.toolCall !== undefined) {
+      const calls =
+        response.toolCalls ?? (response.toolCall !== undefined ? [response.toolCall] : undefined);
+      response.beforeReturn?.();
+      if (calls !== undefined) {
         return {
-          content: [
-            {
-              type: "tool-call" as const,
-              toolCallId: `call-${index}`,
-              toolName: response.toolCall.name,
-              input: JSON.stringify(response.toolCall.input),
-            },
-          ],
+          content: calls.map((call, i) => ({
+            type: "tool-call" as const,
+            toolCallId: calls.length === 1 ? `call-${index}` : `call-${index}-${i + 1}`,
+            toolName: call.name,
+            input: JSON.stringify(call.input),
+          })),
           finishReason: { unified: "tool-calls" as const, raw: undefined },
           usage: usageOf(response.usage),
           warnings: [],

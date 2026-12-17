@@ -1,0 +1,5 @@
+{
+  "synthetic": true,
+  "name": "ts-notes-demo",
+  "description": "Synthetic TypeScript project used to exercise the Context Autopsy agent runtime. It contains no real code."
+}

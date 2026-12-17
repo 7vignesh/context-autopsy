@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/.next/**",
       "**/coverage/**",
       "benchmarks/results/**",
+      "benchmarks/fixtures/**",
     ],
   },
   js.configs.recommended,

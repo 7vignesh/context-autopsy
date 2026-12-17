@@ -56,6 +56,9 @@ describe("attribute allowlist", () => {
       "context_autopsy.run_id": "run-1",
       "context_autopsy.failure_class": "quota_exhausted",
       "context_autopsy.usage.known": true,
+      "context_autopsy.files_changed": 2,
+      "context_autopsy.stop_reason": "tool_budget",
+      "context_autopsy.token_budget_overshoot": false,
     };
     expect(scrubber.sanitizeAttributes(input)).toEqual(input);
   });

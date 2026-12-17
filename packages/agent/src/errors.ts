@@ -1,4 +1,6 @@
 import { APICallError } from "ai";
+import type { ToolExecutionRecord } from "./history.js";
+import type { NormalizedUsage } from "./usage.js";
 
 export type FailureClass =
   | "quota_exhausted"
@@ -9,6 +11,12 @@ export type FailureClass =
   | "timeout"
   | "request_budget_exceeded"
   | "tool_error"
+  | "cancelled"
+  | "token_budget_exceeded"
+  | "tool_budget_exceeded"
+  | "workspace_error"
+  | "output_limit"
+  | "incomplete"
   | "verification_failed"
   | "configuration"
   | "unknown";
@@ -24,14 +32,24 @@ export class RequestBudgetExceededError extends Error {
 export class AgentError extends Error {
   /** Provider requests issued before the failure, when known. */
   readonly modelCalls: number | undefined;
+  /** Tool history recorded before the failure, when the failure happened inside a run. */
+  readonly toolHistory: readonly ToolExecutionRecord[] | undefined;
+  readonly usage: NormalizedUsage | undefined;
   constructor(
     readonly failureClass: FailureClass,
     message: string,
-    options?: { cause?: unknown; modelCalls?: number },
+    options?: {
+      cause?: unknown;
+      modelCalls?: number;
+      toolHistory?: readonly ToolExecutionRecord[];
+      usage?: NormalizedUsage;
+    },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "AgentError";
     this.modelCalls = options?.modelCalls;
+    this.toolHistory = options?.toolHistory;
+    this.usage = options?.usage;
   }
 }
 
