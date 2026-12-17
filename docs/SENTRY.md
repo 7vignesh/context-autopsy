@@ -1,6 +1,6 @@
 # Sentry Agent Tracing (P1)
 
-Status: implemented and tested offline. The live path has **not** been exercised against a real provider or a real Sentry project at the time of writing. See the status section at the end.
+Status: implemented, tested offline, and verified live once (see the last section).
 
 ## What is instrumented
 
@@ -107,9 +107,26 @@ What it does not guarantee:
 
 ## Status of live verification
 
-| Item                                  | Status                             |
-| ------------------------------------- | ---------------------------------- |
-| Offline tests for all behavior above  | Passing                            |
-| Live Gemini call with tool use        | PENDING, requires user credentials |
-| Trace visible in the Sentry dashboard | PENDING, requires DSN and live run |
-| OpenAI provider against the real API  | Not tested; construction only      |
+| Item                                  | Status                                  |
+| ------------------------------------- | --------------------------------------- |
+| Offline tests for all behavior above  | Passing                                 |
+| Live Gemini call with tool use        | Verified once by the maintainer (below) |
+| Trace visible in the Sentry dashboard | Confirmed by the maintainer (below)     |
+| OpenAI provider against the real API  | Not tested; construction only           |
+
+### Live verification result (reported by the maintainer)
+
+One live run of `pnpm smoke:agent` succeeded with `gemini-3.1-flash-lite` on the Google provider:
+
+| Measure                  | Value                                                     |
+| ------------------------ | --------------------------------------------------------- |
+| Model calls              | 2                                                         |
+| Tool calls               | 1                                                         |
+| Input tokens             | 315                                                       |
+| Output tokens            | 31                                                        |
+| Latency                  | 2611 ms                                                   |
+| Independent verification | PASSED                                                    |
+| Sentry ingestion         | Confirmed in the AI Agents dashboard and Explore > Traces |
+| Spans visible            | 5 (`agent run`, `invoke_agent`, 2 model calls, 1 tool)    |
+
+These figures come from the maintainer's run. They were not produced by an automated test in this repository, and no trace ID is recorded here. Cost was not measured. The run used the free tier, and no further live requests were needed for P1.

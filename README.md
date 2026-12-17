@@ -15,7 +15,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
-P1 is verified offline only: the automated tests use mock models, a fake HTTP endpoint, and an in-memory Sentry transport. A live Gemini call and a trace in the Sentry dashboard are **not yet verified**. They need your own credentials, and `docs/SENTRY.md` tracks them as pending.
+P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
 Everything described under "Planned" below is a design, not working code. No benchmark has been run, and this repository contains no results. See [docs/ROADMAP.md](docs/ROADMAP.md).
 

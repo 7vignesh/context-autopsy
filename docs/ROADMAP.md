@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P1, in review.** P0 is complete.
+Current milestone: **P2, in progress.** P0 and P1 are complete.
 
 ## Dependency overview
 
