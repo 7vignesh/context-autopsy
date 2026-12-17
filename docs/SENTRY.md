@@ -70,6 +70,14 @@ Metrics `context_autopsy.agent.runs`, `.duration`, `.input_tokens`, and `.output
 
 `runAgentTask` adds three run attributes, each with an exact key and value rule in the allowlist: `context_autopsy.files_changed` (count), `context_autopsy.stop_reason` (one of `completed`, `model_call_budget`, `token_budget`, `tool_budget`, `output_limit`, `other`, `error`), and `context_autopsy.token_budget_overshoot` (boolean). Tool arguments, tool results, file names, file contents, task text and system instructions are not sent. Tool names appear on the `execute_tool` spans. Tests with canary file names, contents, patches, task text and temporary paths confirm none reach the in-memory transport.
 
+## Context attributes (P3)
+
+When a run has a context option, two spans are added under the `agent run` span: `context retrieval` (op `context_autopsy.retrieval`) and `context assembly` (op `context_autopsy.assembly`). No model or tool spans are added, so the AI Agents view still shows one `invoke_agent` span with its model and tool children.
+
+Allowed attributes, each with an exact key and value rule: `context_autopsy.context.candidates`, `.included`, `.excluded`, `.deduplicated`, `.assembly_chars`, `.retrieval_ms`, `.requests_with_context` (non-negative numbers) and `.snapshot_id` (`asm_<uuid>`), `.retrieval_id` (`ret_<uuid>`). The IDs are random and opaque. Content hashes are deliberately not sent, because a hash of a short or predictable memory can be guessed and compared. Memory text, source references, project names, queries and file paths stay in the local database. Tests with canary values confirm none reach the outgoing items, and that no 64-character hex digest appears.
+
+To find the local record for a trace, search the database for the trace ID (`agent_runs.trace_id`, `model_requests.trace_id`) or for the snapshot ID. A model request row is linked to the trace and the request index, not to a specific model span.
+
 ## Cost fields
 
 `context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.

@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P2, in review (hardening pass applied).** P0 and P1 are complete.
+Current milestone: **P3, in review.** P0, P1 and P2 are complete.
 
 ## Dependency overview
 
@@ -53,9 +53,13 @@ Depends on: P2.
 
 Acceptance:
 
-- Context item model and retrieval interface, with a local memory store.
-- Provenance recorded and linked to spans.
-- SQLite persistence with migrations. The driver decision is documented and installs on both operating systems without a compiler.
+- Context item and revision model with validation, hashing and immutable revisions.
+- Retrieval interface and a deterministic lexical SQLite provider with namespace isolation.
+- Deterministic assembly with exclusion reasons and immutable snapshots.
+- Model request provenance captured at the request boundary, with prepared, attempted and completed states, linked to the run and trace.
+- SQLite persistence (`node:sqlite`) with versioned migrations. The driver decision is documented and installs on both operating systems without a compiler.
+- Sentry counts and opaque IDs only. No context content leaves the machine.
+- Package boundaries enforced by a test.
 - Retrieved content is passed to the model as delimited, untrusted data.
 
 ## P4: Controlled failure scenarios and independent verification
