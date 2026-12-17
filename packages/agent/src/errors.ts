@@ -15,6 +15,8 @@ export type FailureClass =
   | "token_budget_exceeded"
   | "tool_budget_exceeded"
   | "workspace_error"
+  | "context_error"
+  | "provenance_error"
   | "output_limit"
   | "incomplete"
   | "verification_failed"

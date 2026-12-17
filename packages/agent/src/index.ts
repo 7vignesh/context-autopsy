@@ -28,11 +28,21 @@ export type { StopReason, ToolExecutionRecord } from "./history.js";
 export { DEFAULT_RUNTIME_LIMITS, DEFAULT_SYSTEM_INSTRUCTIONS, runAgentTask } from "./runtime.js";
 export type {
   AgentExecutionResult,
+  ContextOptions,
+  ContextRunSummary,
+  RequestSummary,
   AgentTask,
   AgentTaskOptions,
   FixtureVerification,
 } from "./runtime.js";
-export type { TokenBudgetReport } from "./runner.js";
+export { promptContainsText } from "./runner.js";
+export type {
+  ContextDelivery,
+  PreparedRequestInfo,
+  RequestFinish,
+  RequestObserver,
+  TokenBudgetReport,
+} from "./runner.js";
 export { WORKSPACE_TOOL_NAMES, createWorkspaceRegistry } from "./tools.js";
 export type { ToolRegistry, ToolSummary } from "./tools.js";
 export { WorkspaceError } from "./workspace/errors.js";
