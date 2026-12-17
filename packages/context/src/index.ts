@@ -16,6 +16,8 @@ export type {
   SelectionConfig,
 } from "./assembly.js";
 export { ContextError } from "./errors.js";
+export { EXPOSURE_STAGES, traceExposure } from "./exposure.js";
+export type { Exposure, ExposureRequest, ExposureStage } from "./exposure.js";
 export type { ContextErrorCode } from "./errors.js";
 export type {
   ProvenanceStore,

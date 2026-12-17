@@ -53,6 +53,7 @@ export interface RunOutcome {
   /** An estimate from a caller-supplied price table. It is not a billed amount. */
   readonly estimatedCostUsd?: number;
   readonly context?: ContextStats;
+  readonly lab?: LabOutcome;
 }
 
 /** Counts and opaque IDs describing context handling for one run. No content, names or hashes. */
@@ -70,8 +71,41 @@ export interface ContextStats {
   readonly retrievalId?: string;
 }
 
-export const CONTEXT_STAGES = ["retrieval", "assembly"] as const;
-export type ContextStage = (typeof CONTEXT_STAGES)[number];
+export const RUN_STAGES = ["retrieval", "assembly", "verification"] as const;
+export type RunStage = (typeof RUN_STAGES)[number];
+const STAGE_NAMES: Record<RunStage, string> = {
+  retrieval: "context retrieval",
+  assembly: "context assembly",
+  verification: "verification",
+};
+
+export const LAB_FAMILIES = ["stale", "contradictory", "cross_project", "clean_control"] as const;
+export type LabFamily = (typeof LAB_FAMILIES)[number];
+export type LabOutcomeClass =
+  "verified_pass" | "semantic_failure" | "incomplete_run" | "infrastructure_error";
+export type FaultExposure =
+  "none" | "not_retrieved" | "retrieved_excluded" | "selected" | "attempted" | "response_received";
+
+/** Identifies a laboratory scenario without naming it. `scenarioId` is the opaque `scn_` ID. */
+export interface LabLabels {
+  readonly family: LabFamily;
+  readonly scenarioId: string;
+}
+
+/** Verification and exposure facts for a laboratory run. No expected values, content or paths. */
+export interface LabOutcome extends LabLabels {
+  readonly outcomeClass: LabOutcomeClass;
+  readonly faultExposure: FaultExposure;
+  /** True when a tracked faulty revision was in a request whose provider call was started. */
+  readonly faultAttempted: boolean;
+  readonly verification?: "PASS" | "FAIL" | "INCONCLUSIVE";
+  readonly checksPassed?: number;
+  readonly checksFailed?: number;
+  readonly verificationMs?: number;
+  /** Primary semantic failure category, for example `convention_violation`. */
+  readonly failureCategory?: string;
+  readonly verifierVersion?: string;
+}
 
 export interface RunHandle {
   readonly runId: string;
@@ -84,9 +118,9 @@ export interface RunHandle {
    * counts and opaque IDs, which pass through the attribute allowlist like everything else.
    */
   stage<T>(
-    stage: ContextStage,
+    stage: RunStage,
     fn: () => Promise<T> | T,
-    describe?: (result: T) => ContextStats,
+    describe?: (result: T) => Record<string, string | number | boolean>,
   ): Promise<T>;
 }
 
@@ -345,19 +379,18 @@ function createTelemetry(config: TelemetryConfig): Telemetry {
             ...(conversationId !== undefined ? { conversationId } : {}),
             ...(traceId !== undefined ? { traceId } : {}),
             stage: (stage, fn, describe) => {
-              if (!(CONTEXT_STAGES as readonly string[]).includes(stage)) {
-                throw new Error("Unsupported context stage");
+              if (!(RUN_STAGES as readonly string[]).includes(stage)) {
+                throw new Error("Unsupported run stage");
               }
               return Sentry.startSpan(
                 {
-                  name: `context ${stage}`,
+                  name: STAGE_NAMES[stage],
                   op: `context_autopsy.${stage}`,
                   attributes: { "context_autopsy.run_id": runId },
                 },
                 async (span) => {
                   const result = await fn();
-                  if (describe !== undefined)
-                    span.setAttributes(contextAttributes(describe(result)));
+                  if (describe !== undefined) span.setAttributes(describe(result));
                   return result;
                 },
               );
@@ -450,6 +483,7 @@ export function outcomeAttributes(outcome: RunOutcome): Record<string, string | 
     attrs["context_autopsy.usage.total_tokens"] = outcome.totalTokens;
 
   if (outcome.context !== undefined) Object.assign(attrs, contextAttributes(outcome.context));
+  if (outcome.lab !== undefined) Object.assign(attrs, labAttributes(outcome.lab));
   if (outcome.estimatedCostUsd !== undefined) {
     attrs["context_autopsy.cost.estimated_usd"] = outcome.estimatedCostUsd;
     attrs["context_autopsy.cost.kind"] = "estimated";
@@ -472,6 +506,29 @@ export function contextAttributes(stats: ContextStats): Record<string, string | 
   set("requests_with_context", stats.requestsWithContext);
   set("snapshot_id", stats.snapshotId);
   set("retrieval_id", stats.retrievalId);
+  return attrs;
+}
+
+/** Maps laboratory facts to allowlisted attribute names. Unknown values are omitted, never zero. */
+export function labAttributes(lab: Partial<LabOutcome>): Record<string, string | number | boolean> {
+  const attrs: Record<string, string | number | boolean> = {};
+  const set = (key: string, value: string | number | boolean | undefined): void => {
+    if (value !== undefined) attrs[`context_autopsy.lab.${key}`] = value;
+  };
+  set("family", lab.family);
+  set("scenario_id", lab.scenarioId);
+  set("verification", lab.verification);
+  set("checks_passed", lab.checksPassed);
+  set("checks_failed", lab.checksFailed);
+  set(
+    "verification_ms",
+    lab.verificationMs === undefined ? undefined : Math.round(lab.verificationMs),
+  );
+  set("failure_category", lab.failureCategory);
+  set("outcome_class", lab.outcomeClass);
+  set("fault_exposure", lab.faultExposure);
+  set("fault_attempted", lab.faultAttempted);
+  set("verifier_version", lab.verifierVersion);
   return attrs;
 }
 
