@@ -21,8 +21,9 @@ export class WorkspaceError extends Error {
   constructor(
     readonly code: WorkspaceErrorCode,
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = "WorkspaceError";
   }
 }

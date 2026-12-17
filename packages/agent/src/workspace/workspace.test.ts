@@ -275,7 +275,8 @@ describe("filesystem escape attempts", () => {
     const listing = await workspace.list(".", true);
     expect(listing.entries.map((e) => e.path)).not.toContain("linked");
     expect((await workspace.search("TOPSECRET", {})).matches).toEqual([]);
-    expect(Object.keys(await workspace.snapshot())).not.toContain("linked/secret.txt");
+    // A snapshot must never be silently partial: a link in the tree makes it fail.
+    await expectCode(workspace.snapshot(), "forbidden_entry");
   });
 
   it("rejects a file link to an outside file", async () => {

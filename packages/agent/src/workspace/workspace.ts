@@ -16,8 +16,10 @@ import { MAX_PATH_DEPTH, hasAllowedExtension, validateRelativePath } from "./pat
 
 export interface WorkspaceLimits {
   readonly maxFiles: number;
+  readonly maxDirectories: number;
   readonly maxFileBytes: number;
   readonly maxTotalBytes: number;
+  /** Cap on what `list` returns to the model. It does not limit internal walks. */
   readonly maxListEntries: number;
   readonly maxSearchResults: number;
   readonly maxWrites: number;
@@ -25,6 +27,7 @@ export interface WorkspaceLimits {
 
 export const DEFAULT_WORKSPACE_LIMITS: WorkspaceLimits = Object.freeze({
   maxFiles: 200,
+  maxDirectories: 100,
   maxFileBytes: 64 * 1024,
   maxTotalBytes: 2 * 1024 * 1024,
   maxListEntries: 200,
@@ -34,6 +37,7 @@ export const DEFAULT_WORKSPACE_LIMITS: WorkspaceLimits = Object.freeze({
 
 /** Every fixture must declare itself synthetic. This guards against pointing at a real repository. */
 export const FIXTURE_MARKER = "fixture.json";
+export const MAX_MARKER_BYTES = 1024;
 export const WORKSPACE_PREFIX = "ca-ws-";
 
 export interface DirEntry {
@@ -46,6 +50,15 @@ export interface SearchMatch {
   readonly path: string;
   readonly line: number;
   readonly text: string;
+}
+
+export interface SearchResult {
+  readonly matches: SearchMatch[];
+  readonly filesScanned: number;
+  /** Files that could not be searched (too large, not text) or links that were not followed. */
+  readonly filesSkipped: number;
+  /** True when the match cap stopped the search early. */
+  readonly truncated: boolean;
 }
 
 export interface PatchEdit {
@@ -90,9 +103,39 @@ function checkCancelled(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new WorkspaceError("cancelled", "Operation cancelled");
 }
 
+/** Merges overrides into the defaults and rejects anything that is not a finite positive integer. */
+export function resolveLimits(overrides: Partial<WorkspaceLimits> = {}): WorkspaceLimits {
+  const merged: Record<string, unknown> = { ...DEFAULT_WORKSPACE_LIMITS };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!(key in DEFAULT_WORKSPACE_LIMITS)) {
+      throw new WorkspaceError("workspace_setup", `Unknown workspace limit "${key.slice(0, 40)}"`);
+    }
+    merged[key] = value;
+  }
+  for (const [key, value] of Object.entries(merged)) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      throw new WorkspaceError(
+        "workspace_setup",
+        `Workspace limit ${key} must be a finite positive integer`,
+      );
+    }
+  }
+  return merged as unknown as WorkspaceLimits;
+}
+
+interface WalkResult {
+  readonly files: { rel: string; abs: string; size: number }[];
+  readonly dirs: number;
+  readonly skippedLinks: number;
+}
+
 /**
  * A disposable copy of a synthetic fixture. All operations take workspace-relative paths and are
  * confined to the copy's directory. The source fixture is only ever read.
+ *
+ * Every operation, including reads and snapshots, runs one at a time in call order. Parallel tool
+ * calls therefore cannot overrun limits, lose updates, or observe a half-applied patch. Callers can
+ * pass an AbortSignal to stop waiting for or starting an operation.
  *
  * This is path and filesystem confinement implemented in Node.js. It is not an OS-level sandbox:
  * it does not restrict the Node.js process itself, and it cannot defend against another local
@@ -102,8 +145,10 @@ export class Workspace {
   private writes = 0;
   private totalBytes = 0;
   private fileCount = 0;
+  private dirCount = 0;
   private readonly changed = new Set<string>();
   private disposed = false;
+  private tail: Promise<unknown> = Promise.resolve();
 
   private constructor(
     readonly root: string,
@@ -112,17 +157,62 @@ export class Workspace {
   ) {}
 
   static async create(sourceDir: string, options: CreateWorkspaceOptions = {}): Promise<Workspace> {
-    const limits: WorkspaceLimits = { ...DEFAULT_WORKSPACE_LIMITS, ...options.limits };
-    const parent = await realpath(options.tempParent ?? tmpdir());
-    const created = await mkdtemp(join(parent, WORKSPACE_PREFIX));
-    const workspace = new Workspace(await realpath(created), parent, limits);
+    const limits = resolveLimits(options.limits);
+    let workspace: Workspace;
+    try {
+      const parent = await realpath(options.tempParent ?? tmpdir());
+      const created = await mkdtemp(join(parent, WORKSPACE_PREFIX));
+      workspace = new Workspace(await realpath(created), parent, limits);
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
+      throw new WorkspaceError("workspace_setup", "Could not create the temporary workspace", {
+        cause: error,
+      });
+    }
     try {
       await workspace.copyFixture(sourceDir);
     } catch (error) {
       await workspace.dispose();
-      throw error;
+      if (error instanceof WorkspaceError) throw error;
+      throw new WorkspaceError("workspace_setup", "Could not copy the fixture", { cause: error });
     }
     return workspace;
+  }
+
+  /** Runs `fn` after every earlier operation has finished. Honors cancellation before it starts. */
+  private async exclusive<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+    checkCancelled(signal);
+    const run = this.tail.then(async () => {
+      checkCancelled(signal);
+      return fn();
+    });
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async readMarker(source: string): Promise<void> {
+    const markerPath = join(source, FIXTURE_MARKER);
+    const info = await lstat(markerPath).catch(() => undefined);
+    const bad = (reason: string): never => {
+      throw new WorkspaceError(
+        "workspace_setup",
+        `Fixture marker ${FIXTURE_MARKER} is invalid: ${reason}`,
+      );
+    };
+    if (info === undefined) return bad("missing");
+    if (info.isSymbolicLink() || !info.isFile()) return bad("must be a regular file");
+    if (info.nlink > 1) return bad("must not be hard-linked");
+    if (info.size > MAX_MARKER_BYTES) return bad("too large");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await readFile(markerPath, "utf8"));
+    } catch {
+      return bad("not valid JSON");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return bad("must be a JSON object");
+    if ((parsed as { synthetic?: unknown }).synthetic !== true)
+      return bad('must contain "synthetic": true');
   }
 
   private async copyFixture(sourceDir: string): Promise<void> {
@@ -137,20 +227,7 @@ export class Workspace {
     if (isInside(source, this.root) || isInside(this.root, source)) {
       throw new WorkspaceError("workspace_setup", "Fixture and workspace must not overlap");
     }
-    const marker = await readFile(join(source, FIXTURE_MARKER), "utf8").catch(() => "");
-    const synthetic = ((): boolean => {
-      try {
-        return (JSON.parse(marker) as { synthetic?: unknown }).synthetic === true;
-      } catch {
-        return false;
-      }
-    })();
-    if (!synthetic) {
-      throw new WorkspaceError(
-        "workspace_setup",
-        `Fixture must contain ${FIXTURE_MARKER} with "synthetic": true`,
-      );
-    }
+    await this.readMarker(source);
     await this.copyDir(source, this.root, 0);
   }
 
@@ -167,6 +244,10 @@ export class Workspace {
         throw new WorkspaceError("forbidden_entry", "Fixture contains a link or special file");
       }
       if (stat.isDirectory()) {
+        this.dirCount += 1;
+        if (this.dirCount > this.limits.maxDirectories) {
+          throw new WorkspaceError("limit_exceeded", "Fixture has too many directories");
+        }
         await mkdir(target);
         await this.copyDir(source, target, depth + 1);
         continue;
@@ -177,6 +258,8 @@ export class Workspace {
           "Fixture contains a file type that is not allowed",
         );
       }
+      if (stat.nlink > 1)
+        throw new WorkspaceError("forbidden_entry", "Fixture contains a hard-linked file");
       if (stat.size > this.limits.maxFileBytes)
         throw new WorkspaceError("too_large", "Fixture file is too large");
       this.fileCount += 1;
@@ -240,199 +323,297 @@ export class Workspace {
     return relative(this.root, abs).split(sep).join("/");
   }
 
-  async list(
-    path: string,
-    recursive: boolean,
-    signal?: AbortSignal,
-  ): Promise<{ entries: DirEntry[]; truncated: boolean }> {
-    const { abs, stat } = await this.resolve(validateRelativePath(path));
-    if (stat?.isDirectory() !== true)
-      throw new WorkspaceError("invalid_request", "Path is not a directory");
-    const entries: DirEntry[] = [];
-    let truncated = false;
-    const visit = async (dir: string): Promise<void> => {
+  /**
+   * Visits every file under a directory, bounded by the workspace safety limits and independent of
+   * the model-facing listing cap. It throws instead of returning a partial result. With
+   * `onLink: "throw"` a link is an error. With "skip" links are counted and not followed.
+   */
+  private async walkAll(
+    start: string,
+    onLink: "throw" | "skip",
+    signal: AbortSignal | undefined,
+  ): Promise<WalkResult> {
+    const files: WalkResult["files"] = [];
+    let dirs = 0;
+    let skippedLinks = 0;
+    const visit = async (dir: string, depth: number): Promise<void> => {
       checkCancelled(signal);
+      if (depth > MAX_PATH_DEPTH)
+        throw new WorkspaceError("limit_exceeded", "Workspace is nested too deeply");
       const children = (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
         a.name.localeCompare(b.name),
       );
       for (const child of children) {
-        if (entries.length >= this.limits.maxListEntries) {
-          truncated = true;
-          return;
-        }
         const full = join(dir, child.name);
         const info = await lstat(full);
-        if (info.isSymbolicLink()) continue; // Links are never listed or followed.
+        if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory())) {
+          if (onLink === "throw")
+            throw new WorkspaceError(
+              "forbidden_entry",
+              "Workspace contains a link or special file",
+            );
+          skippedLinks += 1;
+          continue;
+        }
         if (info.isDirectory()) {
-          entries.push({ path: this.toRel(full), type: "dir" });
-          if (recursive) await visit(full);
-        } else if (info.isFile()) {
-          entries.push({ path: this.toRel(full), type: "file", size: info.size });
+          dirs += 1;
+          if (dirs > this.limits.maxDirectories)
+            throw new WorkspaceError("limit_exceeded", "Too many directories");
+          await visit(full, depth + 1);
+        } else {
+          if (files.length >= this.limits.maxFiles)
+            throw new WorkspaceError("limit_exceeded", "Too many files");
+          files.push({ rel: this.toRel(full), abs: full, size: info.size });
         }
       }
     };
-    await visit(abs);
-    return { entries, truncated };
+    await visit(start, 0);
+    return { files, dirs, skippedLinks };
   }
 
-  async read(
-    path: string,
-    range: { startLine?: number; endLine?: number } = {},
-  ): Promise<{ path: string; content: string; totalLines: number; truncated: boolean }> {
-    const segments = validateRelativePath(path);
-    if (segments.length === 0) throw new WorkspaceError("invalid_request", "Path is a directory");
-    const { abs, stat } = await this.resolve(segments);
-    if (stat?.isFile() !== true) throw new WorkspaceError("invalid_request", "Path is not a file");
+  private async readText(abs: string, size: number): Promise<string> {
     if (!hasAllowedExtension(abs))
       throw new WorkspaceError("forbidden_type", "File type is not allowed");
-    if (stat.size > this.limits.maxFileBytes)
+    if (size > this.limits.maxFileBytes)
       throw new WorkspaceError("too_large", "File is too large to read");
-    const text = assertText(await readFile(abs));
-    const lines = text.split("\n");
-    const start = Math.max(1, range.startLine ?? 1);
-    const end = Math.min(lines.length, range.endLine ?? lines.length);
-    if (start > end) throw new WorkspaceError("invalid_request", "Line range is empty");
-    const content = lines.slice(start - 1, end).join("\n");
-    return {
-      path: this.toRel(abs),
-      content,
-      totalLines: lines.length,
-      truncated: start !== 1 || end !== lines.length,
-    };
+    return assertText(await readFile(abs));
   }
 
-  async search(
+  list(
+    path: string,
+    recursive: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ entries: DirEntry[]; truncated: boolean }> {
+    return this.exclusive(signal, async () => {
+      const { abs, stat } = await this.resolve(validateRelativePath(path));
+      if (stat?.isDirectory() !== true)
+        throw new WorkspaceError("invalid_request", "Path is not a directory");
+      const entries: DirEntry[] = [];
+      let truncated = false;
+      const visit = async (dir: string): Promise<void> => {
+        checkCancelled(signal);
+        const children = (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        );
+        for (const child of children) {
+          if (entries.length >= this.limits.maxListEntries) {
+            truncated = true;
+            return;
+          }
+          const full = join(dir, child.name);
+          const info = await lstat(full);
+          if (info.isSymbolicLink()) continue; // Links are never listed or followed.
+          if (info.isDirectory()) {
+            entries.push({ path: this.toRel(full), type: "dir" });
+            if (recursive) await visit(full);
+          } else if (info.isFile()) {
+            entries.push({ path: this.toRel(full), type: "file", size: info.size });
+          }
+          if (truncated) return;
+        }
+      };
+      await visit(abs);
+      return { entries, truncated };
+    });
+  }
+
+  read(
+    path: string,
+    range: { startLine?: number; endLine?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<{ path: string; content: string; totalLines: number; truncated: boolean }> {
+    return this.exclusive(signal, async () => {
+      const segments = validateRelativePath(path);
+      if (segments.length === 0) throw new WorkspaceError("invalid_request", "Path is a directory");
+      const { abs, stat } = await this.resolve(segments);
+      if (stat?.isFile() !== true)
+        throw new WorkspaceError("invalid_request", "Path is not a file");
+      const text = await this.readText(abs, stat.size);
+      checkCancelled(signal);
+      const lines = text.split("\n");
+      const start = Math.max(1, range.startLine ?? 1);
+      const end = Math.min(lines.length, range.endLine ?? lines.length);
+      if (start > end) throw new WorkspaceError("invalid_request", "Line range is empty");
+      return {
+        path: this.toRel(abs),
+        content: lines.slice(start - 1, end).join("\n"),
+        totalLines: lines.length,
+        truncated: start !== 1 || end !== lines.length,
+      };
+    });
+  }
+
+  /**
+   * Literal substring search over every file under `path`. It walks the tree itself, so the model
+   * listing cap does not hide files. Files that cannot be searched are counted in `filesSkipped`.
+   */
+  search(
     query: string,
     options: { path?: string; caseSensitive?: boolean; maxResults?: number },
     signal?: AbortSignal,
-  ): Promise<{ matches: SearchMatch[]; filesScanned: number; truncated: boolean }> {
-    if (query.length === 0) throw new WorkspaceError("invalid_request", "Query is empty");
-    const cap = Math.min(
-      options.maxResults ?? this.limits.maxSearchResults,
-      this.limits.maxSearchResults,
-    );
-    const needle = options.caseSensitive === true ? query : query.toLowerCase();
-    const { entries } = await this.list(options.path ?? ".", true, signal);
-    const matches: SearchMatch[] = [];
-    let filesScanned = 0;
-    let truncated = false;
-    for (const entry of entries) {
-      checkCancelled(signal);
-      if (entry.type !== "file" || !hasAllowedExtension(entry.path)) continue;
-      const file = await this.read(entry.path).catch(() => undefined);
-      if (file === undefined) continue;
-      filesScanned += 1;
-      for (const [index, line] of file.content.split("\n").entries()) {
-        const haystack = options.caseSensitive === true ? line : line.toLowerCase();
-        if (!haystack.includes(needle)) continue;
-        if (matches.length >= cap) {
-          truncated = true;
-          return { matches, filesScanned, truncated };
+  ): Promise<SearchResult> {
+    return this.exclusive(signal, async () => {
+      if (query.length === 0) throw new WorkspaceError("invalid_request", "Query is empty");
+      const cap = Math.min(
+        options.maxResults ?? this.limits.maxSearchResults,
+        this.limits.maxSearchResults,
+      );
+      const needle = options.caseSensitive === true ? query : query.toLowerCase();
+      const { abs, stat } = await this.resolve(validateRelativePath(options.path ?? "."));
+      if (stat?.isDirectory() !== true)
+        throw new WorkspaceError("invalid_request", "Path is not a directory");
+      const walk = await this.walkAll(abs, "skip", signal);
+      const matches: SearchMatch[] = [];
+      let filesScanned = 0;
+      let filesSkipped = walk.skippedLinks;
+      for (const file of walk.files) {
+        checkCancelled(signal);
+        let text: string;
+        try {
+          text = await this.readText(file.abs, file.size);
+        } catch (error) {
+          if (error instanceof WorkspaceError && error.code !== "cancelled") {
+            filesSkipped += 1;
+            continue;
+          }
+          throw error;
         }
-        matches.push({
-          path: entry.path,
-          line: index + 1,
-          text: line.trim().slice(0, MAX_LINE_CHARS),
-        });
+        filesScanned += 1;
+        for (const [index, line] of text.split("\n").entries()) {
+          const haystack = options.caseSensitive === true ? line : line.toLowerCase();
+          if (!haystack.includes(needle)) continue;
+          if (matches.length >= cap)
+            return { matches, filesScanned, filesSkipped, truncated: true };
+          matches.push({
+            path: file.rel,
+            line: index + 1,
+            text: line.trim().slice(0, MAX_LINE_CHARS),
+          });
+        }
       }
-    }
-    return { matches, filesScanned, truncated };
+      return { matches, filesScanned, filesSkipped, truncated: false };
+    });
   }
 
   /**
    * Edits an existing file with exact-match replacements, or creates a new file.
    * Each `oldText` must occur exactly once. The change is all-or-nothing.
    */
-  async patch(
+  patch(
     path: string,
     change: { edits?: readonly PatchEdit[]; newFileContent?: string },
+    signal?: AbortSignal,
   ): Promise<PatchResult> {
-    const segments = validateRelativePath(path);
-    if (segments.length === 0) throw new WorkspaceError("invalid_request", "Path is a directory");
-    const hasEdits = change.edits !== undefined;
-    const hasNew = change.newFileContent !== undefined;
-    if (hasEdits === hasNew) {
-      throw new WorkspaceError("invalid_request", "Provide exactly one of edits or newFileContent");
-    }
-    const name = segments[segments.length - 1] ?? "";
-    if (!hasAllowedExtension(name))
-      throw new WorkspaceError("forbidden_type", "File type is not allowed");
-    if (this.writes >= this.limits.maxWrites) {
-      throw new WorkspaceError("limit_exceeded", "Write limit reached for this run");
-    }
-
-    const { abs, stat } = await this.resolve(segments, { allowMissingLast: hasNew });
-    let content: string;
-    let replacements = 0;
-    let delta: number;
-
-    if (hasNew) {
-      if (stat !== undefined) throw new WorkspaceError("already_exists", "File already exists");
-      if (this.fileCount + 1 > this.limits.maxFiles)
-        throw new WorkspaceError("limit_exceeded", "Too many files");
-      content = change.newFileContent ?? "";
-      delta = Buffer.byteLength(content);
-    } else {
-      if (stat?.isFile() !== true) throw new WorkspaceError("not_found", "File does not exist");
-      if (stat.size > this.limits.maxFileBytes)
-        throw new WorkspaceError("too_large", "File is too large to edit");
-      content = assertText(await readFile(abs));
-      const before = Buffer.byteLength(content);
-      for (const edit of change.edits ?? []) {
-        if (edit.oldText.length === 0)
-          throw new WorkspaceError("invalid_request", "oldText must not be empty");
-        const occurrences = content.split(edit.oldText).length - 1;
-        if (occurrences === 0)
-          throw new WorkspaceError("patch_no_match", "oldText was not found; read the file again");
-        if (occurrences > 1)
-          throw new WorkspaceError(
-            "patch_ambiguous",
-            "oldText matches more than once; include more context",
-          );
-        content = content.replace(edit.oldText, () => edit.newText);
-        replacements += 1;
+    return this.exclusive(signal, async () => {
+      const segments = validateRelativePath(path);
+      if (segments.length === 0) throw new WorkspaceError("invalid_request", "Path is a directory");
+      const hasEdits = change.edits !== undefined;
+      const hasNew = change.newFileContent !== undefined;
+      if (hasEdits === hasNew) {
+        throw new WorkspaceError(
+          "invalid_request",
+          "Provide exactly one of edits or newFileContent",
+        );
       }
-      delta = Buffer.byteLength(content) - before;
-    }
+      const name = segments[segments.length - 1] ?? "";
+      if (!hasAllowedExtension(name))
+        throw new WorkspaceError("forbidden_type", "File type is not allowed");
+      if (this.writes >= this.limits.maxWrites) {
+        throw new WorkspaceError("limit_exceeded", "Write limit reached for this run");
+      }
 
-    if (content.includes("\0")) throw new WorkspaceError("not_text", "Content must be text");
-    const size = Buffer.byteLength(content);
-    if (size > this.limits.maxFileBytes)
-      throw new WorkspaceError("too_large", "Resulting file is too large");
-    if (this.totalBytes + delta > this.limits.maxTotalBytes) {
-      throw new WorkspaceError("limit_exceeded", "Workspace size limit reached");
-    }
+      const { abs, stat } = await this.resolve(segments, { allowMissingLast: hasNew });
+      let content: string;
+      let replacements = 0;
+      let delta: number;
 
-    await writeFile(abs, content, { flag: hasNew ? "wx" : "w", encoding: "utf8" });
-    this.writes += 1;
-    this.totalBytes += delta;
-    if (hasNew) this.fileCount += 1;
-    const rel = this.toRel(abs);
-    this.changed.add(rel);
-    return { path: rel, created: hasNew, replacements, bytes: size };
+      if (hasNew) {
+        if (stat !== undefined) throw new WorkspaceError("already_exists", "File already exists");
+        if (this.fileCount + 1 > this.limits.maxFiles)
+          throw new WorkspaceError("limit_exceeded", "Too many files");
+        content = change.newFileContent ?? "";
+        delta = Buffer.byteLength(content);
+      } else {
+        if (stat?.isFile() !== true) throw new WorkspaceError("not_found", "File does not exist");
+        if (stat.size > this.limits.maxFileBytes)
+          throw new WorkspaceError("too_large", "File is too large to edit");
+        content = assertText(await readFile(abs));
+        const before = Buffer.byteLength(content);
+        for (const edit of change.edits ?? []) {
+          if (edit.oldText.length === 0)
+            throw new WorkspaceError("invalid_request", "oldText must not be empty");
+          const occurrences = content.split(edit.oldText).length - 1;
+          if (occurrences === 0)
+            throw new WorkspaceError(
+              "patch_no_match",
+              "oldText was not found; read the file again",
+            );
+          if (occurrences > 1)
+            throw new WorkspaceError(
+              "patch_ambiguous",
+              "oldText matches more than once; include more context",
+            );
+          content = content.replace(edit.oldText, () => edit.newText);
+          replacements += 1;
+        }
+        delta = Buffer.byteLength(content) - before;
+      }
+
+      if (content.includes("\0")) throw new WorkspaceError("not_text", "Content must be text");
+      const size = Buffer.byteLength(content);
+      if (size > this.limits.maxFileBytes)
+        throw new WorkspaceError("too_large", "Resulting file is too large");
+      if (this.totalBytes + delta > this.limits.maxTotalBytes) {
+        throw new WorkspaceError("limit_exceeded", "Workspace size limit reached");
+      }
+
+      checkCancelled(signal); // Last chance to stop before anything is written.
+      await writeFile(abs, content, { flag: hasNew ? "wx" : "w", encoding: "utf8" });
+      this.writes += 1;
+      this.totalBytes += delta;
+      if (hasNew) this.fileCount += 1;
+      const rel = this.toRel(abs);
+      this.changed.add(rel);
+      return { path: rel, created: hasNew, replacements, bytes: size };
+    });
   }
 
   get changedFiles(): string[] {
     return [...this.changed].sort();
   }
 
-  /** Reads every file as text, for deterministic verification before disposal. */
-  async snapshot(): Promise<Record<string, string>> {
-    const out: Record<string, string> = {};
-    const { entries } = await this.list(".", true);
-    for (const entry of entries) {
-      if (entry.type === "file") out[entry.path] = (await this.read(entry.path)).content;
-    }
-    return out;
+  /**
+   * Reads every file in the workspace as text, for deterministic verification. The snapshot is
+   * complete or the call fails: it never returns a partial result. It fails if the tree contains a
+   * link or special file, exceeds the workspace limits, or has a file that is not readable text.
+   * It runs after all earlier operations and before any later one, so it is a consistent view.
+   */
+  snapshot(signal?: AbortSignal): Promise<Record<string, string>> {
+    return this.exclusive(signal, async () => {
+      if (this.disposed) throw new WorkspaceError("workspace_setup", "Workspace has been disposed");
+      const walk = await this.walkAll(this.root, "throw", signal);
+      const out: Record<string, string> = {};
+      let total = 0;
+      for (const file of walk.files) {
+        checkCancelled(signal);
+        total += file.size;
+        if (total > this.limits.maxTotalBytes)
+          throw new WorkspaceError("limit_exceeded", "Workspace size limit exceeded");
+        out[file.rel] = await this.readText(file.abs, file.size);
+      }
+      return out;
+    });
   }
 
   /**
-   * Removes the workspace. Refuses to delete anything that is not a directory this class created
-   * directly under its temp parent. Links inside are removed, never followed.
+   * Removes the workspace after in-flight operations finish. Refuses to delete anything that is not
+   * a directory this class created directly under its temp parent. Links inside are removed,
+   * never followed.
    */
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    await this.tail.catch(() => undefined);
     if (basename(this.root).startsWith(WORKSPACE_PREFIX) && dirname(this.root) === this.parent) {
       await rm(this.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     }
