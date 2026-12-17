@@ -11,6 +11,12 @@ importers:
       '@context-autopsy/agent':
         specifier: workspace:*
         version: link:packages/agent
+      '@context-autopsy/context':
+        specifier: workspace:*
+        version: link:packages/context
+      '@context-autopsy/storage':
+        specifier: workspace:*
+        version: link:packages/storage
       '@context-autopsy/telemetry':
         specifier: workspace:*
         version: link:packages/telemetry
@@ -50,6 +56,9 @@ importers:
       '@ai-sdk/openai':
         specifier: 4.0.135
         version: 4.0.135(zod@4.6.7)
+      '@context-autopsy/context':
+        specifier: workspace:*
+        version: link:../context
       '@context-autopsy/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -62,9 +71,17 @@ importers:
 
   packages/autopsy: {}
 
-  packages/context: {}
+  packages/context:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
-  packages/storage: {}
+  packages/storage:
+    dependencies:
+      '@context-autopsy/context':
+        specifier: workspace:*
+        version: link:../context
 
   packages/telemetry:
     dependencies:

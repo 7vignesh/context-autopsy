@@ -7,7 +7,7 @@
   "type": "module",
   "packageManager": "pnpm@11.13.1",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "lint": "eslint .",
@@ -17,10 +17,13 @@
     "test": "vitest run",
     "build": "pnpm -r --if-present run build",
     "smoke:agent": "tsx scripts/smoke-agent.ts",
+    "demo:provenance": "tsx scripts/demo-provenance.ts",
     "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@context-autopsy/agent": "workspace:*",
+    "@context-autopsy/context": "workspace:*",
+    "@context-autopsy/storage": "workspace:*",
     "@context-autopsy/telemetry": "workspace:*",
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
