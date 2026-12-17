@@ -1,6 +1,6 @@
 # Security Model
 
-Status: design requirements for later milestones. P0 contains no executable agent, tool, or telemetry code. The only control active in P0 is secret handling (`.gitignore`, `.env.example`, and a test scanning for secret-shaped literals).
+Status: partly implemented. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Tool, filesystem, and replay controls are design requirements for P2 and later.
 
 ## Threat model
 
@@ -31,9 +31,9 @@ Assets: API keys, the Sentry DSN, the developer's files, and the integrity of be
 
 - Sentry is off without a DSN.
 - By default, spans carry identifiers, hashes, counts, token usage, latency, model name, and verdicts. They do not carry prompts, completions, memory contents, source code, or credentials.
-- Redaction uses an attribute allowlist and `beforeSend` and `beforeSendSpan` hooks. Unknown attributes are dropped.
+- Redaction uses `beforeSend`, `beforeSendSpan`, `beforeSendLog`, and `beforeSendMetric` hooks. Attributes use an explicit allowlist of exact keys with value rules, so unknown attributes are dropped. Errors are rebuilt with a failure classification only (no provider messages, causes, or stack traces). Logs carry fixed event codes. A future SDK that renames a required attribute would lose it, which the preservation tests are meant to catch. Re-run them when upgrading `@sentry/node` or `ai`.
 - Local file paths and environment values are stripped.
-- Tests feed canary secrets through the pipeline and assert none reach the outgoing event.
+- Tests feed canary secrets and content through the real SDK pipeline into an in-memory transport and assert none reach the outgoing items. They cannot show what the real Sentry endpoint stores.
 
 ## Prompt injection and untrusted context
 

@@ -3,5 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "main": "./src/index.ts"
+  "main": "./src/index.ts",
+  "dependencies": {
+    "@ai-sdk/google": "4.0.140",
+    "@ai-sdk/openai": "4.0.135",
+    "@context-autopsy/telemetry": "workspace:*",
+    "ai": "7.1.6",
+    "zod": "4.6.7"
+  }
 }

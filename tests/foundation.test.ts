@@ -58,8 +58,11 @@ describe("environment configuration", () => {
     "SENTRY_TRACES_SAMPLE_RATE",
     "SENTRY_ENVIRONMENT",
     "LLM_PROVIDER",
+    "LLM_MODEL",
     "OPENAI_API_KEY",
     "GOOGLE_GENERATIVE_AI_API_KEY",
+    "LLM_MAX_OUTPUT_TOKENS",
+    "LLM_TIMEOUT_MS",
   ];
 
   it(".env.example documents every variable and holds no secret values", () => {
@@ -70,12 +73,7 @@ describe("environment configuration", () => {
       if (match?.[1] !== undefined) values.set(match[1], match[2] ?? "");
     }
     for (const key of required) expect(values.has(key), key).toBe(true);
-    for (const key of [
-      "SENTRY_DSN",
-      "LLM_PROVIDER",
-      "OPENAI_API_KEY",
-      "GOOGLE_GENERATIVE_AI_API_KEY",
-    ]) {
+    for (const key of ["SENTRY_DSN", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"]) {
       expect(values.get(key), key).toBe("");
     }
   });

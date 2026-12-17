@@ -1,0 +1,132 @@
+# Sentry Agent Tracing (P1)
+
+Status: implemented, tested offline, and verified live once (see the last section).
+
+## What is instrumented
+
+`packages/telemetry` is the only package that imports `@sentry/node` (pinned to 11.27.0). `packages/agent` runs the model and tool loop with the Vercel AI SDK (`ai` 7.1.6). Sentry's built-in Vercel AI integration creates the model and tool spans automatically. This repository adds only one manual span, the parent `agent run` span, which carries run and conversation IDs and the verified outcome. It does not create model or tool spans, so nothing is duplicated, and it does not call the AI SDK's `registerTelemetry`, which Sentry documents as a source of duplicate spans.
+
+Resulting trace for the smoke test (names as emitted by the integration):
+
+```
+agent run                         op context_autopsy.run   (this repo)
+  invoke_agent                    op gen_ai.invoke_agent   (integration)
+    generate_content <model>      op gen_ai.generate_content
+    execute_tool get_project_version   op gen_ai.execute_tool
+    generate_content <model>      op gen_ai.generate_content
+```
+
+The hierarchy, token attributes, and absence of duplicate spans are asserted in `packages/agent/src/telemetry-integration.test.ts` using an in-memory transport and a mock model.
+
+## Environment
+
+All variables are read from the process environment. `pnpm smoke:agent` also loads `.env` from the repository root without overriding variables that are already set.
+
+| Variable                       | Default                    | Notes                                                                     |
+| ------------------------------ | -------------------------- | ------------------------------------------------------------------------- |
+| `SENTRY_DSN`                   | empty                      | Empty disables telemetry. Never hardcode it.                              |
+| `SENTRY_TRACES_SAMPLE_RATE`    | `1.0`                      | Number from 0 to 1.                                                       |
+| `SENTRY_ENVIRONMENT`           | `development`              |                                                                           |
+| `SENTRY_RELEASE`               | `context-autopsy@0.1.0-p1` | Optional override.                                                        |
+| `LLM_PROVIDER`                 | `google`                   | `google` or `openai`. Empty means `google`. Never switched automatically. |
+| `LLM_MODEL`                    | `gemini-3.1-flash-lite`    | Default applies to Google only. Required for OpenAI.                      |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | empty                      | Required when the provider is `google`.                                   |
+| `OPENAI_API_KEY`               | empty                      | Required when the provider is `openai`.                                   |
+| `LLM_MAX_OUTPUT_TOKENS`        | `2048`                     | Integer 1 to 32768, per request.                                          |
+| `LLM_TIMEOUT_MS`               | `60000`                    | Integer 1000 to 600000, for the whole run.                                |
+
+Validation errors name the variable and never print its value. Whether `gemini-3.1-flash-lite` is available to your key is not checked in advance. If the provider rejects the model, the run fails with `invalid_request` and nothing falls back to another model.
+
+## Running the smoke test
+
+```
+pnpm smoke:agent
+```
+
+This is the only command that contacts a model provider. It is never run by `pnpm test`, `pnpm validate`, or CI. It requires **both** the selected provider's credentials **and** `SENTRY_DSN`. If either is missing it exits with code 2 before making any model request and lists everything that is missing. Offline code and tests keep working with disabled telemetry. The task is synthetic. The model must call the read-only tool `get_project_version` for the fixture project `atlas-demo` and answer with the version. A deterministic check then compares the tool result the runtime recorded and the final answer with the fixture value. It does not ask a model whether the answer is right.
+
+Request budget: at most 3 model requests per execution. The cap is enforced at the model boundary, SDK retries are disabled, and quota or rate-limit errors are never retried. Exit codes: `0` verified success, `1` run or verification failure, `2` invalid configuration (no request is made).
+
+The output is a sanitized summary: run ID, trace ID, provider and model, actual model and tool call counts, provider-reported tokens, latency, verification result, and flush status. Unknown values print as `unknown`, never `0`. The estimated cost prints as unknown because no price table is configured. Billed cost is not measured. Treat a free-tier run as free only after checking your provider's console.
+
+### Free-tier usage
+
+The default configuration targets Google's free tier. Each execution makes 2 model requests when the model behaves (one that calls the tool and one that answers), with a hard ceiling of 3. Free-tier limits and model availability are set by Google and can change. Quota exhaustion fails the run with failure class `quota_exhausted` and is not retried. The project never enables billing and never uses a ChatGPT or Codex subscription as an inference backend.
+
+## Viewing traces in Sentry
+
+1. Set `SENTRY_DSN` in `.env` for the `context-autopsy` Node.js project and run the smoke test.
+2. Copy the trace ID from the summary.
+3. In Sentry, open **Explore > Traces** and search by that trace ID, or open the **Agents** view (Insights) and select the run.
+4. In the trace waterfall, inspect the `invoke_agent` span and its `generate_content` and `execute_tool` children. Model spans show `gen_ai.request.model`, `gen_ai.provider.name`, and `gen_ai.usage.*` token counts. Tool spans show `gen_ai.tool.name`.
+5. The `agent run` span shows `context_autopsy.*` attributes: `run_id`, `conversation_id`, `outcome`, `verification`, `failure_class`, `model_calls`, `tool_calls`, and aggregate usage.
+6. Conversations are keyed by `gen_ai.conversation.id`, which this repository sets from the conversation ID.
+
+Navigation labels in the Sentry UI change over time. Search by trace ID or by `context_autopsy.run_id` if the menu names differ.
+
+Metrics `context_autopsy.agent.runs`, `.duration`, `.input_tokens`, and `.output_tokens` are emitted when telemetry is enabled. Token metrics are emitted only when the provider reported tokens.
+
+## Cost fields
+
+`context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.
+
+## Flush is not ingestion
+
+`Sentry.flush()` resolves when the SDK has handed its queue to the transport and the transport reported success, or when the timeout expires. It does not prove that Sentry accepted, processed, sampled, or displayed the data. A wrong DSN, project rate limits, or server-side filtering can still prevent data from appearing. The summary therefore always prints the dashboard check as **PENDING**. Confirm ingestion by finding the trace in Sentry.
+
+## Troubleshooting missing traces
+
+- The summary says `Trace ID: unavailable`: `SENTRY_DSN` is empty, so telemetry is disabled.
+- Flush status is `timeout`: the network or Sentry endpoint is unreachable. Check connectivity and the DSN host.
+- Flush status is `flushed` but nothing appears: check the DSN belongs to the `context-autopsy` project, check the project's rate limits and inbound filters, wait a minute and search by trace ID, and confirm `SENTRY_TRACES_SAMPLE_RATE` is above 0.
+- Spans appear without token counts: the provider did not report usage. The run records tokens as unknown. This is expected for some providers.
+- Telemetry must be initialized before the agent package is imported. `scripts/smoke-agent.ts` does this. Any new entry point must too.
+- Sentry v11 ignores `beforeSendTransaction` with streamed spans. This repository uses `beforeSendSpan` for that reason.
+- Spans or attributes missing after an SDK upgrade: the allowlist in `redact.ts` may need the new key name.
+
+## Privacy guarantees and limits
+
+What the code does:
+
+- Sentry input and output recording for AI calls is off at three levels: `dataCollection.genAI`, the integration's `recordInputs` and `recordOutputs`, and the AI SDK call's own `telemetry` options. SDK v11 has no `sendDefaultPii` option, so every `dataCollection` category is set explicitly: no user info, cookies, headers, HTTP bodies, query params, database data, queue arguments, stack-frame variables, or source context lines. The server name is not sent. Breadcrumbs are dropped.
+- The HTTP, fetch, console, modules, and local-variable integrations are removed, so no outbound URLs, console output, or module lists are collected.
+- **Attribute allowlist.** Every span, log, and metric attribute passes through `ALLOWED_ATTRIBUTES` in `packages/telemetry/src/redact.ts`. Each permitted key is listed by its exact name with a rule for its value (a pattern, an enum, or a non-negative number). Prefixes grant nothing: `sentry.custom`, `gen_ai.usage.custom` and `context_autopsy.custom` are dropped. A permitted key whose value breaks its rule is dropped too, so free text cannot ride in a permitted key. Span names must match a plain-character pattern or become `span`.
+- **Errors carry a classification only.** The original provider error, its message, nested causes, response bodies, request values, and stack traces are never passed to Sentry. A failed run reports `AgentRunFailure: agent run failed: <class>`, for example `quota_exhausted`. As a second layer, every error event, including uncaught exceptions and events captured by other code, is rebuilt from scratch: only the outermost exception type, a redacted message, the trace context, and the `run_id` and `failure_class` tags survive. Stack traces, extra data, other contexts, user, request, breadcrumbs, and nested causes are removed. The cost is that Sentry issues have no stack traces. Use the local run output for debugging.
+- **Logs carry fixed event codes only** (`agent.run.started`, `agent.run.completed`, `agent.run.failed`) with allowlisted attributes. A log with any other message is dropped before sending. `telemetry.log` accepts only those codes.
+- **Run attributes** accept only `scenario`, `provider`, and `model`, with plain identifier values. Anything else throws before it reaches telemetry.
+- All remaining strings are also scrubbed for API keys, bearer tokens, DSNs, secret query parameters, the exact values of the configured secret environment variables, the home directory, and the working directory.
+- Tests send canary prompts, tool arguments, tool results, nested provider errors, sensitive log messages, arbitrarily named attributes, key-shaped strings, a DSN, and local paths through the real SDK pipeline into an in-memory transport and assert that none appear in the outgoing items. They also assert that required AI metadata (operation, provider, model, tokens, tool name, conversation ID, span hierarchy) is preserved.
+
+What it does not guarantee:
+
+- The allowlist depends on the attribute names the integration emits today. If a future SDK version renames a required attribute (for example a token count key), that attribute is silently dropped and the trace loses it. The preservation tests exist to catch this. Re-run them when upgrading `@sentry/node` or `ai`.
+- Allowed values such as model names, tool names, and span names are limited by character pattern, not by meaning. Developer-chosen names are assumed not to be secret.
+- Envelope headers contain the DSN public key by protocol design. It is not treated as a secret by Sentry, and it is not removed.
+- Tool names, model names, provider names, run IDs, conversation IDs, token counts, latencies, and outcome labels are sent. The scenario fixture value and project name used by the smoke task are not.
+- The tests use a mock transport. They do not prove what the real Sentry endpoint stores.
+
+## Status of live verification
+
+| Item                                  | Status                                  |
+| ------------------------------------- | --------------------------------------- |
+| Offline tests for all behavior above  | Passing                                 |
+| Live Gemini call with tool use        | Verified once by the maintainer (below) |
+| Trace visible in the Sentry dashboard | Confirmed by the maintainer (below)     |
+| OpenAI provider against the real API  | Not tested; construction only           |
+
+### Live verification result (reported by the maintainer)
+
+One live run of `pnpm smoke:agent` succeeded with `gemini-3.1-flash-lite` on the Google provider:
+
+| Measure                  | Value                                                     |
+| ------------------------ | --------------------------------------------------------- |
+| Model calls              | 2                                                         |
+| Tool calls               | 1                                                         |
+| Input tokens             | 315                                                       |
+| Output tokens            | 31                                                        |
+| Latency                  | 2611 ms                                                   |
+| Independent verification | PASSED                                                    |
+| Sentry ingestion         | Confirmed in the AI Agents dashboard and Explore > Traces |
+| Spans visible            | 5 (`agent run`, `invoke_agent`, 2 model calls, 1 tool)    |
+
+These figures come from the maintainer's run. They were not produced by an automated test in this repository, and no trace ID is recorded here. Cost was not measured. The run used the free tier, and no further live requests were needed for P1.
