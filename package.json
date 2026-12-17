@@ -16,14 +16,18 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "pnpm -r --if-present run build",
+    "smoke:agent": "tsx scripts/smoke-agent.ts",
     "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
+    "@context-autopsy/agent": "workspace:*",
+    "@context-autopsy/telemetry": "workspace:*",
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "prettier": "3.10.3",
+    "tsx": "4.23.16",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
