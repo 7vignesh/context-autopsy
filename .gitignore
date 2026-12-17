@@ -1,0 +1,21 @@
+# dependencies and build output
+node_modules/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+
+# private environment files (only .env.example is tracked)
+.env
+.env.*
+!.env.example
+
+# local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db

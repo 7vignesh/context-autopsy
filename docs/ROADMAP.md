@@ -1,0 +1,131 @@
+# Roadmap
+
+Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
+
+Current milestone: **P0, complete once published and CI is green.**
+
+## Dependency overview
+
+```
+P0 ─> P1 ─> P2 ─> P3 ─> P4 ─> P5 ─> P6 ─> P7 ─> P9 ─> P10
+                   │                              ▲
+                   └──────────> P8 (needs P3, P5; completes after P7 data) ─┘
+```
+
+P8 can start after P5, since it needs stored investigations. It needs P7 results to show benchmark views.
+
+## P0: Repository and specification foundation
+
+Depends on: none.
+
+Acceptance:
+
+- pnpm workspace installs with a lockfile.
+- Lint, format check, typecheck, and tests pass locally and in CI on Ubuntu and Windows.
+- Documents in `docs/`, README, and AGENTS.md exist and are consistent.
+- `.env` is ignored and untracked; `.env.example` is tracked; no credentials are committed.
+- Published to GitHub on `main`.
+
+## P1: Sentry instrumentation and verified live model call
+
+Depends on: P0.
+
+Acceptance:
+
+- `telemetry` initializes Sentry from environment variables, and is a no-op without a DSN.
+- One live model call (opt-in script, not part of CI) appears in Sentry as an agent trace with model, token usage, and latency.
+- Redaction tests pass with canary secrets. Offline tests use a fake transport.
+- The user supplies keys locally. No key is committed.
+
+## P2: Agent runtime and restricted tools
+
+Depends on: P1.
+
+Acceptance:
+
+- Agent loop with step, token, and time limits, using the Vercel AI SDK.
+- Allowlisted tools confined to a temporary fixture directory. Path escape tests pass on Windows and Linux.
+- No shell tool. Offline tests use a fake model.
+
+## P3: Context retrieval and provenance
+
+Depends on: P2.
+
+Acceptance:
+
+- Context item model and retrieval interface, with a local memory store.
+- Provenance recorded and linked to spans.
+- SQLite persistence with migrations. The driver decision is documented and installs on both operating systems without a compiler.
+- Retrieved content is passed to the model as delimited, untrusted data.
+
+## P4: Controlled failure scenarios and independent verification
+
+Depends on: P3.
+
+Acceptance:
+
+- Scenario format and at least one scenario for stale, contradictory, and cross-project faults, plus clean controls, with ground truth.
+- Deterministic verifiers, tested with known-good and known-bad outputs.
+- Verdicts stored and attached to traces.
+
+## P5: Counterfactual replay and context attribution
+
+Depends on: P4.
+
+Acceptance:
+
+- Replay with remove, replace, and add interventions, N repeats, and a baseline with the same N.
+- Attribution reports effect size, N, and interval. No single-replay causal claims.
+- Replay confined to disposable fixtures. Tested offline with a stochastic fake model.
+
+## P6: Context guards and remediation
+
+Depends on: P5.
+
+Acceptance:
+
+- Basic and enhanced guards behind one interface.
+- Guards are tested for blocking faulty items and for not altering clean contexts.
+- Remediation suggestions are produced from attribution results.
+
+## P7: Reproducible benchmark experiments
+
+Depends on: P4, P5, P6.
+
+Acceptance:
+
+- Runner executes baseline, basic guard, and enhanced guard over all scenario families, with repeats.
+- Results file meets the reproducibility requirements in EVALUATION.md, produced by the runner and not edited by hand.
+- Report includes accuracy, attribution accuracy, false positives, latency, tokens, and cost with intervals.
+- README links to real results only after they exist.
+
+## P8: Investigation dashboard
+
+Depends on: P3 and P5, with benchmark views after P7.
+
+Acceptance:
+
+- Next.js and Tailwind app reads from local storage.
+- Shows a run's context provenance, verdict, replay conditions, and attribution with sample sizes.
+- Playwright end-to-end tests pass on seeded data in CI.
+
+## P9: Security hardening, integration testing and deployment
+
+Depends on: P7, P8.
+
+Acceptance:
+
+- Review against SECURITY.md, with tests for each stated control.
+- End-to-end integration test of run, replay, and report on Windows and Linux.
+- Documented local install and run. Any deployment is optional and documented.
+- Dependency audit completed, and findings recorded.
+
+## P10: Demo, documentation and hackathon submission
+
+Depends on: P9.
+
+Acceptance:
+
+- Demo script and recording based on real, reproducible runs.
+- Documentation and README match the final implementation, including limitations.
+- Submission materials reference actual results and the Sentry traces.

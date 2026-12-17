@@ -1,0 +1,84 @@
+# Context Autopsy
+
+A forensic debugger for AI agents. It investigates silent semantic failures: runs where every model call and tool call succeeds, but the answer is wrong.
+
+Built for the Sentry Agent Tracing Challenge. MIT licensed.
+
+## Current status
+
+**Milestone P0 (foundation) only.** There is no agent, no tracing, no replay, and no dashboard yet. What exists:
+
+- A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
+- ESLint, Prettier, and Vitest, wired to root scripts.
+- A small test suite for repository invariants (layout, `.env` handling, secret-shaped literals).
+- A GitHub Actions workflow that runs install, lint, format check, typecheck, and tests on Ubuntu and Windows.
+- The specification documents in `docs/`.
+
+Everything described under "Planned" below is a design, not working code. No benchmark has been run, and this repository contains no results. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
+
+## Problem
+
+An agent can finish with no errors and still be wrong. The usual causes are context problems:
+
+- a stale memory that was true last month,
+- two instructions that contradict each other,
+- a missing fact that was never retrieved,
+- a memory from another project leaking into this one.
+
+Error-based observability does not flag these runs, because nothing failed. Reading the trace rarely shows which context item caused the wrong answer.
+
+## Approach (planned)
+
+1. **Context provenance.** Record every context item an agent receives (source, project, timestamp, retrieval rank, content hash) and link it to the spans that consumed it.
+2. **Independent verification.** Judge outcomes with deterministic checks against fixture ground truth. An LLM may assist but is never the only verifier.
+3. **Controlled counterfactual replay.** Re-run the task in a disposable fixture with a suspect item removed or replaced, several times, and compare verified outcomes against a baseline with the same number of repeats.
+4. **Attribution with stated uncertainty.** Report which items changed outcomes and how often, with sample sizes. One successful replay is never reported as proof of causality.
+5. **Guards.** Basic and enhanced context guards that block or repair suspicious context, evaluated against a no-guard baseline.
+
+## Architecture overview
+
+```
+apps/web              Investigation dashboard (P8)
+packages/agent        Agent runtime and restricted tools (P2)
+packages/context      Context retrieval and provenance (P3)
+packages/verifier     Independent outcome verification (P4)
+packages/autopsy      Counterfactual replay and attribution (P5), guards (P6)
+packages/telemetry    Sentry instrumentation and redaction (P1)
+packages/storage      SQLite persistence (P3)
+benchmarks/           Scenarios, fixtures, runner, results (P4, P7)
+```
+
+Details and dependency rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Documentation
+
+- [docs/PRD.md](docs/PRD.md) product requirements
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) design
+- [docs/EVALUATION.md](docs/EVALUATION.md) benchmark methodology
+- [docs/SECURITY.md](docs/SECURITY.md) security model
+- [docs/ROADMAP.md](docs/ROADMAP.md) milestones P0 to P10
+- [AGENTS.md](AGENTS.md) contributor and coding-agent conventions
+
+## Local development
+
+Requirements: Node.js 22.12 or newer, pnpm 11 (pinned in `packageManager`). Works from PowerShell, Git Bash, or a POSIX shell.
+
+```
+pnpm install
+cp .env.example .env     # then edit .env locally; it is git-ignored
+pnpm lint
+pnpm format:check
+pnpm typecheck
+pnpm test
+pnpm validate            # all of the above
+```
+
+`pnpm format` rewrites files with Prettier. `pnpm build` runs `build` scripts in workspace packages that define one; none do yet.
+
+`.env` is not read by any code in P0. Never commit it. Never paste real keys into issues or logs.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
