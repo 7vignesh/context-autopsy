@@ -30,7 +30,7 @@ Dependencies point downward only. Details in `docs/ARCHITECTURE.md`.
 
 - Every behavior change ships with Vitest tests in the same change.
 - Tests must be deterministic and offline. No live model calls, no network, no real Sentry in the default `pnpm test`. Model and Sentry interactions use fakes or recorded fixtures.
-- Live-provider checks, when they arrive (P1), run only through an explicit opt-in script that is excluded from CI.
+- Live-provider checks run only through the explicit `pnpm smoke:agent` script, which is excluded from CI. It is limited to 3 model requests per execution, and live attempts are limited by the milestone brief.
 - Never assert LLM output determinism. Statistical claims need repeated runs and recorded sample sizes.
 - Tests must pass on Windows and Linux.
 

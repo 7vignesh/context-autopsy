@@ -6,13 +6,16 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestone P0 (foundation) only.** There is no agent, no tracing, no replay, and no dashboard yet. What exists:
+**Milestones P0 (foundation) and P1 (Sentry instrumentation and model adapter) are implemented. P1 is under review.** There is no restricted-tool agent runtime, no context provenance, no replay, and no dashboard yet. What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
 - A small test suite for repository invariants (layout, `.env` handling, secret-shaped literals).
 - A GitHub Actions workflow that runs install, lint, format check, typecheck, and tests on Ubuntu and Windows.
 - The specification documents in `docs/`.
+- P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification. See [docs/SENTRY.md](docs/SENTRY.md).
+
+P1 is verified offline only: the automated tests use mock models, a fake HTTP endpoint, and an in-memory Sentry transport. A live Gemini call and a trace in the Sentry dashboard are **not yet verified**. They need your own credentials, and `docs/SENTRY.md` tracks them as pending.
 
 Everything described under "Planned" below is a design, not working code. No benchmark has been run, and this repository contains no results. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -41,11 +44,11 @@ Error-based observability does not flag these runs, because nothing failed. Read
 
 ```
 apps/web              Investigation dashboard (P8)
-packages/agent        Agent runtime and restricted tools (P2)
+packages/agent        Model adapter (P1, implemented); agent runtime and restricted tools (P2)
 packages/context      Context retrieval and provenance (P3)
 packages/verifier     Independent outcome verification (P4)
 packages/autopsy      Counterfactual replay and attribution (P5), guards (P6)
-packages/telemetry    Sentry instrumentation and redaction (P1)
+packages/telemetry    Sentry instrumentation and redaction (P1, implemented)
 packages/storage      SQLite persistence (P3)
 benchmarks/           Scenarios, fixtures, runner, results (P4, P7)
 ```
@@ -63,7 +66,7 @@ Details and dependency rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Local development
 
-Requirements: Node.js 22.12 or newer, pnpm 11 (pinned in `packageManager`). Works from PowerShell, Git Bash, or a POSIX shell.
+Requirements: Node.js 22.12 or newer (tests ran on 22.21), pnpm 11 (pinned in `packageManager`). Works from PowerShell, Git Bash, or a POSIX shell.
 
 ```
 pnpm install
@@ -73,11 +76,12 @@ pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm validate            # all of the above
+pnpm smoke:agent         # live model call; needs credentials in .env, never run by CI
 ```
 
 `pnpm format` rewrites files with Prettier. `pnpm build` runs `build` scripts in workspace packages that define one; none do yet.
 
-`.env` is not read by any code in P0. Never commit it. Never paste real keys into issues or logs.
+`.env` is read only by `pnpm smoke:agent`, and never overrides variables already set in your shell. The default provider is Google Gemini. Never commit `.env` and never paste real keys into issues or logs.
 
 ## License
 
