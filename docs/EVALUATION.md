@@ -45,6 +45,10 @@ LLM output is stochastic and not claimed to be deterministic. Each (scenario, co
 
 A results file must include: git commit SHA, package versions, Node version, OS, scenario IDs and content hashes, model and provider identifiers, parameters, N, seeds, price table, start and end times, and raw per-run records. The runner refuses to write a results file when the working tree is dirty, unless a flag marks it as such. Anyone with their own keys can rerun the suite. Differences are expected because of model nondeterminism and provider updates, and are reported as intervals, not as exact matches.
 
+## Delivered context is not influential context
+
+The P3 provenance records say what was retrieved, selected and sent. They do not say what affected the answer. Replay experiments (P5) will read the stored assembly snapshots as their baseline, and attribution will rest on repeated runs with and without a change, never on delivery alone. Retrieval is keyword-based (see ARCHITECTURE.md), so an experiment that needs a particular item to be retrieved must check that it was, and a missed item says nothing about the item's influence.
+
 ## Limitations of causal attribution
 
 - Replay shows that changing an item changed outcome rates in this fixture. It does not show the item caused the original failure in the same way.

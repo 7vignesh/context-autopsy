@@ -110,6 +110,40 @@ describe("attribute allowlist", () => {
   });
 });
 
+describe("context attributes", () => {
+  const scrubber = createScrubber([]);
+
+  it("keeps counts and opaque IDs", () => {
+    const input = {
+      "context_autopsy.context.candidates": 3,
+      "context_autopsy.context.included": 1,
+      "context_autopsy.context.excluded": 2,
+      "context_autopsy.context.deduplicated": 0,
+      "context_autopsy.context.assembly_chars": 812,
+      "context_autopsy.context.retrieval_ms": 4,
+      "context_autopsy.context.requests_with_context": 2,
+      "context_autopsy.context.snapshot_id": "asm_123e4567-e89b-12d3-a456-426614174000",
+      "context_autopsy.context.retrieval_id": "ret_123e4567-e89b-12d3-a456-426614174000",
+    };
+    expect(scrubber.sanitizeAttributes(input)).toEqual(input);
+  });
+
+  it("drops content hashes, names, free text and malformed IDs under the same prefix", () => {
+    const out = scrubber.sanitizeAttributes({
+      "context_autopsy.context.snapshot_id": "asm_not-a-uuid",
+      "context_autopsy.context.retrieval_id": `ret_${"a".repeat(64)}`,
+      "context_autopsy.context.payload_hash": "a".repeat(64),
+      "context_autopsy.context.content_hash": "a".repeat(64),
+      "context_autopsy.context.project": "notes-demo",
+      "context_autopsy.context.query": "tag helpers",
+      "context_autopsy.context.source_ref": "docs/tags.md",
+      "context_autopsy.context.included": "3",
+      "context_autopsy.context.candidates": -1,
+    });
+    expect(out).toEqual({});
+  });
+});
+
 describe("sanitizeSpanName", () => {
   it("keeps plain names and replaces names with unsafe characters", () => {
     const scrubber = createScrubber([]);

@@ -1,6 +1,6 @@
 # Security Model
 
-Status: partly implemented. P2 adds the workspace and restricted tool controls described below. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Replay controls are design requirements for P5.
+Status: partly implemented. P3 adds local context storage and its privacy rules (see "Data retention and local data privacy"). P2 adds the workspace and restricted tool controls described below. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Replay controls are design requirements for P5.
 
 ## Threat model
 
@@ -62,15 +62,18 @@ Implemented in P2.
 
 ## Prompt injection and untrusted context
 
-- Retrieved memories, tool output, and fixture files are untrusted data. They are inserted into prompts in labeled, delimited sections, with an instruction that they are data.
-- Delimiting reduces but does not eliminate injection risk. Therefore the real controls are capability limits: the restricted tools above, and no tool can reach secrets or the network.
+- Retrieved memories, tool output, and fixture files are untrusted data.
+- Retrieved context is rendered as a JSON document in a separate text part of the user message, with a notice that it is data. It is never placed in the system instructions. JSON escaping means item text cannot end its own item or add structure, so the boundary is unambiguous for any program that parses the document. Tests feed delimiter-like and instruction-like text through assembly and check it stays inside its item.
+- This does not prevent prompt injection. A model reads the text and can still be influenced by instructions inside it, whatever the encoding. The real controls are capability limits: the restricted tools above, and no tool can reach secrets or the network.
 - Verification never trusts agent self-reports or text within context.
 - Injection scenarios may be added to the benchmark. Their results are reported like any other.
 
-## Data retention
+## Data retention and local data privacy
 
-- Run data lives in a local SQLite file under a git-ignored directory. Nothing is uploaded except redacted Sentry events.
-- Provide a command (from P3) to delete stored runs. A configurable retention period applies to stored content.
+- Run data lives in a local SQLite file under `.context-autopsy/` (git-ignored). The database is never sent anywhere. Sentry receives only the redacted telemetry described above.
+- The database holds sensitive material by design: memory text, source references, project names, retrieval queries, and the exact context sent to the model. Treat the file like source code. It is stored unencrypted with default file permissions, so anyone who can read your user directory can read it.
+- Snapshots keep their own copy of delivered content so a run can be reconstructed after a memory is edited or deleted. Hiding or purging a memory does not remove it from past snapshots. Deleting a snapshot, or the database file, is the only way to remove it. There is no retention policy or purge command for snapshots yet.
+- Only synthetic data should be put in this store during development. The demonstration and tests use synthetic memories only. Do not point it at personal memories, private repositories, or Fossel production data.
 - Database files and results containing raw content are never committed. Committed benchmark results include metrics and hashes, not raw model outputs unless the fixtures are synthetic and the files are reviewed.
 
 ## Replay safety

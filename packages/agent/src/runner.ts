@@ -51,6 +51,102 @@ export interface AgentRunResult {
   readonly latencyMs: number;
 }
 
+/** Retrieved context that is placed in the first user message, as its own text part. */
+export interface ContextDelivery {
+  /** The exact text that is sent. The request boundary checks for this exact string. */
+  readonly text: string;
+  readonly snapshotId: string;
+  readonly payloadHash: string;
+  readonly revisionIds: readonly string[];
+}
+
+export interface PreparedRequestInfo {
+  readonly requestIndex: number;
+  /** Present only when the prompt of this request really contains the context text. */
+  readonly delivered: ContextDelivery | undefined;
+}
+
+export interface RequestFinish {
+  readonly status: "rejected" | "cancelled" | "attempted" | "failed" | "completed";
+  readonly failureClass?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+}
+
+/**
+ * Called at the model request boundary: when a request is built, when the provider call starts,
+ * and when it ends. Methods must be synchronous and durable. If one throws, no provider call is
+ * made for that step, and the run fails with `provenance_error`.
+ */
+export interface RequestObserver {
+  prepared(info: PreparedRequestInfo): string;
+  transition(requestId: string, finish: RequestFinish): void;
+}
+
+export type Admission =
+  | { readonly admit: true }
+  | {
+      readonly admit: false;
+      /** `rejected` requests were refused by a budget. `cancelled` ones by cancellation or timeout. */
+      readonly status: "rejected" | "cancelled";
+      readonly failureClass: string;
+      readonly reason: "request_budget" | "token_budget" | "aborted";
+    };
+
+/**
+ * Decides whether a prepared request may be sent. The step loop normally stops before a refused
+ * request can happen, so this is a second line of defense at the model boundary.
+ */
+export function admitRequest(state: {
+  modelCalls: number;
+  maxModelCalls: number;
+  tokenBudgetReached: boolean;
+  aborted: boolean;
+  userCancelled: boolean;
+}): Admission {
+  if (state.modelCalls >= state.maxModelCalls) {
+    return {
+      admit: false,
+      status: "rejected",
+      failureClass: "request_budget_exceeded",
+      reason: "request_budget",
+    };
+  }
+  if (state.tokenBudgetReached) {
+    return {
+      admit: false,
+      status: "rejected",
+      failureClass: "token_budget_exceeded",
+      reason: "token_budget",
+    };
+  }
+  if (state.aborted) {
+    return {
+      admit: false,
+      status: "cancelled",
+      failureClass: state.userCancelled ? "cancelled" : "timeout",
+      reason: "aborted",
+    };
+  }
+  return { admit: true };
+}
+
+/** True when some text part of the request prompt is exactly `expected`. */
+export function promptContainsText(prompt: unknown, expected: string): boolean {
+  if (!Array.isArray(prompt)) return false;
+  for (const message of prompt as { role?: unknown; content?: unknown }[]) {
+    if (message.role === "system") continue; // Retrieved context is never accepted in the system role.
+    if (typeof message.content === "string") {
+      if (message.content === expected) return true;
+    } else if (Array.isArray(message.content)) {
+      for (const part of message.content as { type?: unknown; text?: unknown }[]) {
+        if (part.type === "text" && part.text === expected) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export interface AgentRunOptions {
   readonly model: LanguageModel;
   readonly prompt: string;
@@ -61,6 +157,9 @@ export interface AgentRunOptions {
   readonly limits: AgentLimits;
   /** Cooperative cancellation. Aborting fails the run with failure class `cancelled`. */
   readonly signal?: AbortSignal;
+  /** Retrieved context to send with the task. It is never placed in the system instructions. */
+  readonly context?: ContextDelivery;
+  readonly requestObserver?: RequestObserver;
 }
 
 function assertLimits(limits: AgentLimits): void {
@@ -115,6 +214,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
   assertLimits(limits);
 
   let modelCalls = 0;
+  let requestCounter = 0;
   const perCallUsage: NormalizedUsage[] = [];
   // Slots are claimed in the order tool calls start, so indices are stable even when parallel
   // calls finish out of order.
@@ -152,19 +252,86 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           maxOutputTokens: Math.min(params.maxOutputTokens ?? remaining, remaining),
         };
       },
-      wrapGenerate: async ({ doGenerate }) => {
-        if (modelCalls >= limits.maxModelCalls)
-          throw new RequestBudgetExceededError(limits.maxModelCalls);
-        if (tokenBudgetReached())
-          throw new AgentError("token_budget_exceeded", "Token budget reached");
+      wrapGenerate: async ({ doGenerate, params }) => {
+        const observer = options.requestObserver;
+        const requestIndex = ++requestCounter;
+        const record = (finish: RequestFinish, requestId: string | undefined): void => {
+          if (observer === undefined || requestId === undefined) return;
+          try {
+            observer.transition(requestId, finish);
+          } catch (error) {
+            throw new AgentError("provenance_error", "Could not record request provenance", {
+              cause: error,
+            });
+          }
+        };
+
+        // Provenance is taken from the prompt that is actually about to be sent, not from what
+        // was retrieved or assembled earlier.
+        let requestId: string | undefined;
+        if (observer !== undefined) {
+          const delivered =
+            options.context !== undefined && promptContainsText(params.prompt, options.context.text)
+              ? options.context
+              : undefined;
+          try {
+            requestId = observer.prepared({ requestIndex, delivered });
+          } catch (error) {
+            throw new AgentError("provenance_error", "Could not record request provenance", {
+              cause: error,
+            });
+          }
+        }
+
+        const admission = admitRequest({
+          modelCalls,
+          maxModelCalls: limits.maxModelCalls,
+          tokenBudgetReached: tokenBudgetReached(),
+          aborted: signal.aborted,
+          userCancelled: options.signal?.aborted === true,
+        });
+        if (!admission.admit) {
+          record({ status: admission.status, failureClass: admission.failureClass }, requestId);
+          if (admission.reason === "request_budget")
+            throw new RequestBudgetExceededError(limits.maxModelCalls);
+          if (admission.reason === "token_budget")
+            throw new AgentError("token_budget_exceeded", "Token budget reached");
+          throw signal.reason ?? new Error("aborted");
+        }
         modelCalls += 1;
-        const result = await doGenerate();
+        record({ status: "attempted" }, requestId);
+        let result: Awaited<ReturnType<typeof doGenerate>>;
+        try {
+          result = await doGenerate();
+        } catch (error) {
+          const cancelled = options.signal?.aborted === true;
+          record(
+            {
+              status: cancelled ? "cancelled" : "failed",
+              failureClass: cancelled
+                ? "cancelled"
+                : timeoutSignal.aborted
+                  ? "timeout"
+                  : classifyError(error),
+            },
+            requestId,
+          );
+          throw error;
+        }
         const { input, output } = tokensFromProvider(result.usage);
         perCallUsage.push(
           normalizeUsage({
             ...(input !== undefined ? { inputTokens: input } : {}),
             ...(output !== undefined ? { outputTokens: output } : {}),
           }),
+        );
+        record(
+          {
+            status: "completed",
+            ...(input !== undefined ? { inputTokens: input } : {}),
+            ...(output !== undefined ? { outputTokens: output } : {}),
+          },
+          requestId,
         );
         return result;
       },
@@ -247,7 +414,21 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
   try {
     const result = await generateText({
       model,
-      prompt: options.prompt,
+      ...(options.context === undefined
+        ? { prompt: options.prompt }
+        : {
+            messages: [
+              {
+                role: "user" as const,
+                // Context is a separate text part of a user message, after the system
+                // instructions and before the task, and never part of the system role.
+                content: [
+                  { type: "text" as const, text: options.context.text },
+                  { type: "text" as const, text: options.prompt },
+                ],
+              },
+            ],
+          }),
       ...(options.system !== undefined ? { system: options.system } : {}),
       tools,
       stopWhen: [

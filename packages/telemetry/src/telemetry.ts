@@ -52,7 +52,26 @@ export interface RunOutcome {
   readonly totalTokens?: number;
   /** An estimate from a caller-supplied price table. It is not a billed amount. */
   readonly estimatedCostUsd?: number;
+  readonly context?: ContextStats;
 }
+
+/** Counts and opaque IDs describing context handling for one run. No content, names or hashes. */
+export interface ContextStats {
+  readonly candidates?: number;
+  readonly included?: number;
+  readonly excluded?: number;
+  readonly deduplicated?: number;
+  readonly assemblyChars?: number;
+  readonly retrievalMs?: number;
+  readonly requestsWithContext?: number;
+  /** `asm_<uuid>` */
+  readonly snapshotId?: string;
+  /** `ret_<uuid>` */
+  readonly retrievalId?: string;
+}
+
+export const CONTEXT_STAGES = ["retrieval", "assembly"] as const;
+export type ContextStage = (typeof CONTEXT_STAGES)[number];
 
 export interface RunHandle {
   readonly runId: string;
@@ -60,6 +79,15 @@ export interface RunHandle {
   /** Sentry trace ID when telemetry is enabled and the run is sampled. */
   readonly traceId?: string;
   recordOutcome(outcome: RunOutcome): void;
+  /**
+   * Runs a context stage inside its own span under the run span. `describe` maps the result to
+   * counts and opaque IDs, which pass through the attribute allowlist like everything else.
+   */
+  stage<T>(
+    stage: ContextStage,
+    fn: () => Promise<T> | T,
+    describe?: (result: T) => ContextStats,
+  ): Promise<T>;
 }
 
 export type LogLevel = "info" | "warn" | "error";
@@ -316,6 +344,24 @@ function createTelemetry(config: TelemetryConfig): Telemetry {
             runId,
             ...(conversationId !== undefined ? { conversationId } : {}),
             ...(traceId !== undefined ? { traceId } : {}),
+            stage: (stage, fn, describe) => {
+              if (!(CONTEXT_STAGES as readonly string[]).includes(stage)) {
+                throw new Error("Unsupported context stage");
+              }
+              return Sentry.startSpan(
+                {
+                  name: `context ${stage}`,
+                  op: `context_autopsy.${stage}`,
+                  attributes: { "context_autopsy.run_id": runId },
+                },
+                async (span) => {
+                  const result = await fn();
+                  if (describe !== undefined)
+                    span.setAttributes(contextAttributes(describe(result)));
+                  return result;
+                },
+              );
+            },
             recordOutcome(outcome) {
               if (outcome.failureClass !== undefined) failureClass = outcome.failureClass;
               span.setAttributes(outcomeAttributes(outcome));
@@ -403,10 +449,29 @@ export function outcomeAttributes(outcome: RunOutcome): Record<string, string | 
   if (outcome.totalTokens !== undefined)
     attrs["context_autopsy.usage.total_tokens"] = outcome.totalTokens;
 
+  if (outcome.context !== undefined) Object.assign(attrs, contextAttributes(outcome.context));
   if (outcome.estimatedCostUsd !== undefined) {
     attrs["context_autopsy.cost.estimated_usd"] = outcome.estimatedCostUsd;
     attrs["context_autopsy.cost.kind"] = "estimated";
   }
+  return attrs;
+}
+
+/** Maps context stats to allowlisted attribute names. Unknown values are omitted, never zero. */
+export function contextAttributes(stats: ContextStats): Record<string, string | number | boolean> {
+  const attrs: Record<string, string | number | boolean> = {};
+  const set = (key: string, value: string | number | undefined): void => {
+    if (value !== undefined) attrs[`context_autopsy.context.${key}`] = value;
+  };
+  set("candidates", stats.candidates);
+  set("included", stats.included);
+  set("excluded", stats.excluded);
+  set("deduplicated", stats.deduplicated);
+  set("assembly_chars", stats.assemblyChars);
+  set("retrieval_ms", stats.retrievalMs === undefined ? undefined : Math.round(stats.retrievalMs));
+  set("requests_with_context", stats.requestsWithContext);
+  set("snapshot_id", stats.snapshotId);
+  set("retrieval_id", stats.retrievalId);
   return attrs;
 }
 

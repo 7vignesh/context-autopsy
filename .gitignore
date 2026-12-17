@@ -19,3 +19,5 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+# local context and provenance database
+.context-autopsy/

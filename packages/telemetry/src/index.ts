@@ -9,7 +9,9 @@ export {
 } from "./redact.js";
 export type { Scrubber } from "./redact.js";
 export {
+  CONTEXT_STAGES,
   LOG_EVENTS,
+  contextAttributes,
   createCaptureTransport,
   getTelemetry,
   initTelemetry,
@@ -17,6 +19,8 @@ export {
   sanitizeEvent,
 } from "./telemetry.js";
 export type {
+  ContextStage,
+  ContextStats,
   FlushResult,
   FlushStatus,
   InitOptions,
