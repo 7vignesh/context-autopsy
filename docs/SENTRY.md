@@ -66,6 +66,10 @@ Navigation labels in the Sentry UI change over time. Search by trace ID or by `c
 
 Metrics `context_autopsy.agent.runs`, `.duration`, `.input_tokens`, and `.output_tokens` are emitted when telemetry is enabled. Token metrics are emitted only when the provider reported tokens.
 
+## Agent task attributes (P2)
+
+`runAgentTask` adds three run attributes, each with an exact key and value rule in the allowlist: `context_autopsy.files_changed` (count), `context_autopsy.stop_reason` (one of `completed`, `model_call_budget`, `token_budget`, `tool_budget`, `output_limit`, `other`, `error`), and `context_autopsy.token_budget_overshoot` (boolean). Tool arguments, tool results, file names, file contents, task text and system instructions are not sent. Tool names appear on the `execute_tool` spans. Tests with canary file names, contents, patches, task text and temporary paths confirm none reach the in-memory transport.
+
 ## Cost fields
 
 `context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.

@@ -1,6 +1,6 @@
 # Security Model
 
-Status: partly implemented. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Tool, filesystem, and replay controls are design requirements for P2 and later.
+Status: partly implemented. P2 adds the workspace and restricted tool controls described below. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Replay controls are design requirements for P5.
 
 ## Threat model
 
@@ -16,16 +16,35 @@ Assets: API keys, the Sentry DSN, the developer's files, and the integrity of be
 
 ## Filesystem isolation
 
-- Agent tools and replays operate inside a freshly created temporary fixture directory.
-- Every path a tool receives is resolved and checked to stay inside that root, including after resolving `..` and symlinks. This is tested on Windows and Linux (drive letters, backslashes, case insensitivity).
-- Fixture directories are deleted after each run. Replays never write to the repository or home directory.
+Implemented in P2 (`packages/agent/src/workspace/`).
+
+- Each run works on a fresh copy of a synthetic fixture in a new temporary directory (`ca-ws-*` under the OS temp directory). The source fixture is only ever read, and tests assert it is byte-identical afterward.
+- A fixture must be an absolute path to a real directory that contains `fixture.json` with `"synthetic": true`. This is a guard against pointing the runtime at a real repository. It is a marker check, not proof that a directory is synthetic.
+- Copying rejects links, junctions, special files, disallowed file types, binary or non-UTF-8 content, oversized files, and fixtures over the file-count or total-size limits. A failed copy removes the partial workspace.
+- Tool paths are validated before any filesystem access. Only forward-slash relative paths made of `[A-Za-z0-9._@+-]` are accepted. Rejected: absolute paths, drive paths (`C:\x`, `C:x`), UNC and device paths, backslashes, `..`, `.` and empty segments, NTFS alternate data streams (`:`), 8.3 short names (`~`), reserved device names (`con`, `nul`, `com1`...), trailing dots and spaces, NUL, non-ASCII, and over-long or over-deep paths.
+- Resolution walks the path one segment at a time. Each segment must exist with exactly the requested case (so behavior is the same on case-insensitive Windows and case-sensitive Linux). Any symlink, junction, or other non-regular entry is rejected, and the final real path is checked to be inside the workspace root.
+- Reads and writes are limited to allowlisted text extensions, 64 KiB per file, 2 MiB total, 200 files, 20 writes per run, and bounded listing and search output.
+- Cleanup removes only a directory this code created, directly under its temp parent, and never follows links. Tests confirm a link to an outside directory survives workspace deletion with its contents intact.
+
+**Limits of this design.** This is path and filesystem confinement written in Node.js. It is not an OS-level sandbox.
+
+- The Node.js process keeps its full privileges. Confinement holds only for operations that go through the workspace API. Other code in the same process is not restricted by it.
+- A check followed by a use is not atomic. Another local process with write access to the temp workspace could swap a path between the check and the operation. The workspace directory is created with default permissions, so on a shared machine another local user may be able to modify it.
+- Hard links are not detected. The workspace is built from copies, and no tool creates links, so none should appear unless something outside the runtime creates one.
+- Case and short-name protections rely on the segment character rules and exact-case directory matching, not on filesystem-specific canonicalization.
+- Disk usage is bounded by the limits above, not by quotas. CPU time is bounded by the run timeout only.
 
 ## Restricted tool execution
 
-- Tools are an explicit allowlist of typed functions (for example, read a file, write a file, search within the fixture).
-- There is no general shell tool. If a command tool is ever needed, it runs a fixed set of allowlisted programs via an argument array, with no shell interpretation, with a timeout and output limit.
-- Network access from tools is off by default.
-- Step count, token, and time limits bound every run.
+Implemented in P2.
+
+- The model can call exactly four tools: `list_files`, `read_file`, `search_files`, and `apply_patch`. The registry is an explicit object. A call to any other tool name is rejected by the AI SDK and never executes.
+- There is no shell tool, no network tool, no dependency installation, and no access outside the workspace.
+- Tool arguments are validated with strict schemas (unknown keys rejected, string and array sizes capped). Invalid calls are recorded as rejected and never run.
+- `search_files` uses literal substring matching, not regular expressions, so a query cannot cause pathological matching.
+- `apply_patch` uses exact-match replacements that must match once, applied all-or-nothing, or creates a new file that must not exist.
+- Errors returned to the model use fixed messages without absolute paths. Unexpected internal errors are replaced with a generic message.
+- Every run is bounded by a model request budget, a total token budget, a tool execution budget, an output token limit, and a wall-clock timeout. Cooperative cancellation is supported through an `AbortSignal`.
 
 ## Telemetry redaction
 
