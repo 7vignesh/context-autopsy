@@ -60,6 +60,26 @@ export interface RequestTransition {
 }
 
 /**
+ * One tool call of a run, for the execution history. `summary` holds bounded scalar facts such as a
+ * validated relative path or a count. It never holds file contents, patch text or raw arguments.
+ */
+export interface ToolExecutionRow {
+  /** 1-based, in the order calls started (not the order they finished). */
+  readonly callIndex: number;
+  /** The model request whose response asked for this call, when that is known. */
+  readonly requestId: string | undefined;
+  readonly toolName: string;
+  /**
+   * `success` and `error` ran. `rejected` never ran (invalid arguments or an exhausted budget).
+   * `cancelled` was stopped or refused because the run was cancelled or timed out.
+   */
+  readonly status: "success" | "error" | "rejected" | "cancelled";
+  readonly errorCode: string | undefined;
+  readonly durationMs: number;
+  readonly summary: Readonly<Record<string, string | number | boolean>>;
+}
+
+/**
  * Persistence for provenance. Methods are synchronous so a record is durable before the next
  * step happens. A failure to record must stop the run: provenance is never silently dropped.
  */
@@ -70,4 +90,6 @@ export interface ProvenanceStore {
   recordSnapshot(snapshot: AssemblySnapshot): void;
   prepareRequest(request: RequestRecord): void;
   transitionRequest(transition: RequestTransition): void;
+  /** Stores the tool history of a run. Rows are exactly what happened: nothing is invented. */
+  recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void;
 }

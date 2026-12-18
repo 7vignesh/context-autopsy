@@ -26,6 +26,7 @@ export type {
   RequestTransition,
   RunFinish,
   RunRecord,
+  ToolExecutionRow,
 } from "./provenance.js";
 export {
   DEFAULT_TOP_K,

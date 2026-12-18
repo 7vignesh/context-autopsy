@@ -7,6 +7,7 @@ import type {
   RetrievalResult,
   RunFinish,
   RunRecord,
+  ToolExecutionRow,
 } from "@context-autopsy/context";
 import { ContextError } from "@context-autopsy/context";
 import type { Db, Row } from "./database.js";
@@ -67,6 +68,58 @@ function toRequest(row: Row): StoredRequest {
     outputTokens: num(row["output_tokens"]),
     attempted: row["attempted_at"] !== null,
   };
+}
+
+/** Argument summary keys that may be stored, each with the one kind of value it may hold. */
+const SUMMARY_RULES: Readonly<Record<string, "path" | "count" | "flag">> = {
+  path: "path",
+  recursive: "flag",
+  queryLength: "count",
+  edits: "count",
+  createsFile: "flag",
+};
+const SAFE_TEXT = /^[A-Za-z0-9._@+/-]{1,200}$/;
+const MAX_SUMMARY_JSON = 512;
+
+/**
+ * Reduces a tool argument summary to bounded scalar facts. Only known keys survive, and each must
+ * hold the right kind of value: a plain relative path, a small integer, or a boolean. Anything else
+ * is dropped, so file contents, patch text and free text can never be stored through this field.
+ */
+export function sanitizeToolSummary(
+  summary: Readonly<Record<string, unknown>>,
+): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(summary)) {
+    const rule = Object.hasOwn(SUMMARY_RULES, key) ? SUMMARY_RULES[key] : undefined;
+    if (
+      rule === "path" &&
+      typeof value === "string" &&
+      SAFE_TEXT.test(value) &&
+      !value.split("/").includes("..")
+    )
+      out[key] = value;
+    else if (
+      rule === "count" &&
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= 1_000_000
+    )
+      out[key] = value;
+    else if (rule === "flag" && typeof value === "boolean") out[key] = value;
+  }
+  return JSON.stringify(out).length <= MAX_SUMMARY_JSON ? out : {};
+}
+export interface StoredToolExecution {
+  readonly runId: string;
+  readonly callIndex: number;
+  readonly requestId: string | undefined;
+  readonly toolName: string;
+  readonly status: ToolExecutionRow["status"];
+  readonly errorCode: string | undefined;
+  readonly durationMs: number;
+  readonly summary: Readonly<Record<string, string | number | boolean>>;
 }
 
 /** Local persistence of runs, retrievals, assembly snapshots and model request provenance. */
@@ -198,6 +251,50 @@ export class SqliteProvenanceStore implements ProvenanceStore {
         t.requestId,
       ],
     );
+  }
+
+  recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void {
+    this.db.transaction(() => {
+      for (const row of rows) {
+        this.db.run(
+          `INSERT INTO tool_executions (run_id, call_index, request_id, tool_name, status, error_code, duration_ms, summary_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            runId,
+            row.callIndex,
+            row.requestId,
+            /^[A-Za-z0-9_.-]{1,64}$/.test(row.toolName) ? row.toolName : "unknown_tool",
+            row.status,
+            row.errorCode === undefined
+              ? undefined
+              : /^[a-z_]{1,40}$/.test(row.errorCode)
+                ? row.errorCode
+                : "unexpected",
+            Math.max(0, Math.min(3_600_000, Math.round(row.durationMs))),
+            JSON.stringify(sanitizeToolSummary(row.summary)),
+          ],
+        );
+      }
+    });
+  }
+
+  /** Tool calls of a run in start order. Runs recorded before this table existed have none. */
+  listToolExecutions(runId: string): StoredToolExecution[] {
+    return this.db
+      .all("SELECT * FROM tool_executions WHERE run_id = ? ORDER BY call_index", [runId])
+      .map((row) => ({
+        runId: String(row["run_id"]),
+        callIndex: Number(row["call_index"]),
+        requestId: text(row["request_id"]),
+        toolName: String(row["tool_name"]),
+        status: String(row["status"]) as ToolExecutionRow["status"],
+        errorCode: text(row["error_code"]),
+        durationMs: Number(row["duration_ms"]),
+        summary: parseJson<Record<string, string | number | boolean>>(
+          row["summary_json"],
+          "tool summary",
+        ),
+      }));
   }
 
   getSnapshot(snapshotId: string): AssemblySnapshot | undefined {

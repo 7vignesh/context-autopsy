@@ -486,6 +486,26 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
         if (runStarted) {
           try {
             record(() =>
+              options.provenance?.recordToolExecutions(
+                runId,
+                history.map((h) => ({
+                  callIndex: h.index,
+                  requestId: h.requestId,
+                  toolName: h.toolName,
+                  status: h.status,
+                  errorCode: h.errorCode,
+                  durationMs: h.durationMs,
+                  summary: h.summary,
+                })),
+              ),
+            );
+          } catch (error) {
+            failure ??= toAgentError(error);
+          }
+        }
+        if (runStarted) {
+          try {
+            record(() =>
               options.provenance?.finishRun({
                 runId,
                 finishedAt: new Date().toISOString(),

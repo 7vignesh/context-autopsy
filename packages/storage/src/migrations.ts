@@ -171,6 +171,26 @@ CREATE TRIGGER verdicts_immutable BEFORE UPDATE ON verdicts
 BEGIN SELECT RAISE(ABORT, 'verdicts are immutable'); END;
 `,
   },
+  {
+    version: 3,
+    name: "tool-execution-history",
+    sql: `
+CREATE TABLE tool_executions (
+  run_id TEXT NOT NULL REFERENCES agent_runs(run_id),
+  call_index INTEGER NOT NULL CHECK (call_index >= 1),
+  request_id TEXT REFERENCES model_requests(request_id),
+  tool_name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('success','error','rejected','cancelled')),
+  error_code TEXT,
+  duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+  summary_json TEXT NOT NULL,
+  PRIMARY KEY (run_id, call_index)
+) STRICT;
+
+CREATE TRIGGER tool_executions_immutable BEFORE UPDATE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are immutable'); END;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {
