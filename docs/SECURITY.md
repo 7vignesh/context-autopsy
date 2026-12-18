@@ -114,6 +114,16 @@ Implemented in P2.
 
 The offline benchmark starts the real Sentry SDK with an in-memory transport and a placeholder DSN that is never contacted. It reads no `.env` file and removes provider and Sentry variables from its environment. After every 50 executions it flushes and scans the captured envelopes for scenario text, task text and temporary paths, and the results record how many were checked and how many leaked (the limit is zero). Results contain item IDs, hashes, counts and verdicts, never memory text, prompts or paths. Results go to a new directory that is not tracked. The benchmark never opens `.context-autopsy/context.db`. A test spies on `fetch` and requires zero calls. The benchmark makes no model call.
 
+## Investigation dashboard (P8A)
+
+- The dashboard is read-only. It never runs a model, a migration, a replay or an investigation, and it never writes to a database.
+- Demo mode serves only the committed, schema-checked dataset. That dataset is generated in memory, scanned by `datasetProblems` (no private paths, DSNs, credentials or connection strings, no raw rows, prompts or payloads) and contains only synthetic scenario text.
+- Local mode opens the database with `Db.openReadOnly` at migration 5 or newer. The path comes from `CONTEXT_AUTOPSY_DB` on the server and is never taken from a request. Excerpt text is scrubbed (markdown, code fences, URLs and emails removed, length bounded) and is never labelled approved. If the database is missing, older, newer or unreadable, the page names the problem without showing a stack, a path or a row.
+- An investigation ID is matched against `inv_<uuid>` before any lookup. Nothing from a URL becomes a file path or a query.
+- Sentry: a trace link is built only for a live trace, from an https template supplied by the operator that contains `{traceId}`, and only for a valid 32-character hex trace ID. Simulated and mixed evidence never gets a link. No Sentry SDK, DSN or token is read by the dashboard.
+- The pages send only bounded view-model text to the browser (no database rows, no file paths, no environment values). A 404 page is shown for unknown or malformed IDs. Rendered pages are checked in Playwright tests for private paths, credentials and environment variable names.
+- The Next.js server only binds where the operator starts it. There is no authentication and it is a local tool; do not expose it to an untrusted network.
+
 ## Reporting vulnerabilities
 
 Open a private security advisory on the GitHub repository. Do not post secrets or exploit details in public issues.

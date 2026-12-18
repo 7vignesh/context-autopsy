@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P6 are merged. P7 (the offline benchmark and its first full run) is implemented and in review. The repository now contains one set of benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** There is no dashboard yet and no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
+**Milestones P0 to P6 are merged. P7 (the offline benchmark and its first full run) is implemented and in review. P8A (the investigation dashboard) is implemented and awaiting visual review. The repository now contains one set of benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** The dashboard reads those results and a SIMULATED demonstration dataset; there is no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the dashboard, the replay demonstration and the benchmark print is SIMULATED.** What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
@@ -15,6 +15,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
+- P8A: an investigation dashboard (`apps/web`, Next.js and Tailwind). It reads a versioned, validated dataset read-only: by default the committed demonstration dataset `apps/web/data/demo-dataset.json`, produced by running the real investigation pipeline with a **simulated** model (`pnpm dashboard:dataset`), or a local database in read-only mode (`CONTEXT_AUTOPSY_MODE=local` with `CONTEXT_AUTOPSY_DB`). Pages: investigation list with search and filters, an investigation view (verifier findings, execution timeline, delivered context with side-by-side comparison, replay conditions with intervals, recommendations, technical details), the committed benchmark summary, and guard analysis. Every rate shows its numerator and denominator; a missing value is a dash, never zero. Nothing is labelled live unless it was recorded live, and no Sentry link is built for simulated evidence. Playwright tests run against seeded data. No real-model result is shown anywhere. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#investigation-dashboard-p8a).
 - P7: an offline benchmark. `pnpm bench:offline` runs NoGuard, BasicGuard and EnhancedGuard (cold start and evidence-assisted) over all twelve scenarios and their matched controls with a **simulated** model, from a frozen, fingerprinted configuration (`benchmarks/configs/offline-v1.1.json`, 30 predeclared seeds, 1440 evaluation executions). Historical replay evidence is generated first, from separate seeds and in a separate database, then frozen before any evaluation sample runs. The first full run is committed in `benchmarks/results/offline-v1.1/` with a generated summary. Headline, from that file (a test checks that this table matches it):
 
 <!-- bench-headline:start -->
@@ -48,7 +49,7 @@ What it does not show: it does not measure a real model, a real provider, a cost
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
-Context guards and remediation (P6), benchmark experiments (P7) and the dashboard (P8) are not built. No benchmark has been run, and this repository contains no measured results. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Context guards and remediation (P6), benchmark experiments (P7) and the P8A dashboard are implemented. Everything they report is SIMULATED: no benchmark has been run against a real model, and this repository contains no measured real-model results. P8B (visual review and any changes it leads to) and P9 are not started. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
 
@@ -67,7 +68,12 @@ pnpm bench:offline --dry-run      # print the benchmark plan, execution count an
 pnpm bench:offline --smoke        # small offline benchmark, SIMULATED, writes results to .context-autopsy/bench/
 pnpm bench:offline --out <dir>   # the complete frozen benchmark into a new directory (about 5 to 10 minutes)
 pnpm bench:docs                  # regenerate the headline table in the README and EVALUATION.md from the committed results
+pnpm dev:web                     # dashboard on http://localhost:3000 with the committed SIMULATED demo dataset
+pnpm build:web && pnpm test:web  # production build, then Playwright tests (desktop and mobile, seeded data)
+pnpm dashboard:dataset           # regenerate apps/web/data/demo-dataset.json (about 2 minutes, SIMULATED)
 ```
+
+The dashboard needs no `.env`, no credentials and no database in demo mode. To view a local database instead, set `CONTEXT_AUTOPSY_MODE=local` and `CONTEXT_AUTOPSY_DB` to an absolute path; the dashboard opens it read-only, runs no migration and shows scrubbed excerpt text only. It never writes to that database.
 
 What you will see, in order: an agent that finishes a task incorrectly and an independent verifier that says so; the context it was really given, rebuilt from a stored snapshot; a ranking of suspect items that cannot tell two conflicting items apart; a screening investigation with fresh baselines and a removal for each suspect plus a control; a follow-up with a replace and an add; a diagnostic investigation of a source run that never reached a verdict; and, for each, sample sizes, 95% intervals, the operational and the semantic effect side by side, and the limits of the evidence. The reports are then rebuilt from the database rows to prove they are reproducible.
 
@@ -102,7 +108,7 @@ Error-based observability does not flag these runs, because nothing failed. Read
 ## Architecture overview
 
 ```
-apps/web              Investigation dashboard (P8)
+apps/web              Investigation dashboard (P8A, implemented)
 packages/agent        Model adapter (P1) and agent runtime with restricted tools (P2), implemented
 packages/context      Context model, ranking, assembly, provenance interfaces (P3, implemented)
 packages/verifier     Independent outcome verification (P4, implemented)

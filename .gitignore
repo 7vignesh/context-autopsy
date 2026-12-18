@@ -21,3 +21,10 @@ coverage/
 Thumbs.db
 # local context and provenance database
 .context-autopsy/
+
+# dashboard test output
+apps/web/.e2e-data/
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/tsconfig.tsbuildinfo
+apps/web/next-env.d.ts
