@@ -10,11 +10,12 @@ const scope = "@context-autopsy/";
 /** The allowed workspace dependencies. Keep in sync with docs/ARCHITECTURE.md and AGENTS.md. */
 const ALLOWED: Record<string, readonly string[]> = {
   context: [],
+  "dashboard-schema": [],
   telemetry: [],
   verifier: [],
   storage: ["context"],
   agent: ["context", "telemetry"],
-  autopsy: ["agent", "context", "verifier", "storage", "telemetry"],
+  autopsy: ["agent", "context", "dashboard-schema", "verifier", "storage", "telemetry"],
 };
 
 /** External modules that only one package may use. */
