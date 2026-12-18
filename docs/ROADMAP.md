@@ -7,9 +7,9 @@ Current milestone: **P4, in review.** P0 to P3 are complete.
 ## Dependency overview
 
 ```
-P0 ─> P1 ─> P2 ─> P3 ─> P4 ─> P5 ─> P6 ─> P7 ─> P9 ─> P10
-                   │                              ▲
-                   └──────────> P8 (needs P3, P5; completes after P7 data) ─┘
+P0 â”€> P1 â”€> P2 â”€> P3 â”€> P4 â”€> P5 â”€> P6 â”€> P7 â”€> P9 â”€> P10
+                   â”‚                              â–²
+                   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> P8 (needs P3, P5; completes after P7 data) â”€â”˜
 ```
 
 P8 can start after P5, since it needs stored investigations. It needs P7 results to show benchmark views.
@@ -112,6 +112,8 @@ Acceptance:
 ## P7: Reproducible benchmark experiments
 
 Depends on: P4, P5, P6.
+
+Status: P7A (the offline benchmark framework) is implemented on branch feat/p7-benchmark-evaluation: a frozen configuration, isolated evidence and evaluation phases, interleaved execution, metrics with explicit denominators, paired and clustered intervals, verifiable results files and pnpm bench:offline. The complete frozen offline run (P7B) and any run against a real model have not been executed. No benchmark result exists in this repository yet.
 
 Acceptance:
 

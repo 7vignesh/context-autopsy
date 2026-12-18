@@ -19,9 +19,9 @@ Status: design. P0 contains only empty package placeholders.
 
 ```
 apps/web --> autopsy --> agent --> context <-- storage
-                �          �                      ^
-                �          +--> telemetry         �
-                +--> verifier                     �
+                ï¿½          ï¿½                      ^
+                ï¿½          +--> telemetry         ï¿½
+                +--> verifier                     ï¿½
                 +--> storage ---------------------+
                 +--> context, telemetry
 ```
@@ -199,18 +199,18 @@ Implemented in `packages/autopsy/src/replay`, on the existing runtime, retrieval
 
 ```
 recorded source run (SQLite)
-   │  loadHistoricalSource: rebuild the snapshot, check every hash
-   ▼
-HistoricalSource ──► rankCandidates (delivered text + metadata only) ──► SuspicionReport
-   │                                                                          │
-   ▼                                                                          ▼
-planInvestigation (seeded rounds, per-run and total caps) ◄── conditions (baseline + interventions)
-   │  preflight: apply every intervention to the snapshot before any run
-   ▼
-for each planned run, in order:  applyIntervention ─► fixedContext ─► runScenario (fresh workspace,
-   new run and conversation) ─► independent verifier ─► InvestigationRun ─► sink (SQLite)
-   ▼
-summarizeInvestigation ─► buildAttributionReport ─► stored with the final state (one transaction)
+   â”‚  loadHistoricalSource: rebuild the snapshot, check every hash
+   â–¼
+HistoricalSource â”€â”€â–º rankCandidates (delivered text + metadata only) â”€â”€â–º SuspicionReport
+   â”‚                                                                          â”‚
+   â–¼                                                                          â–¼
+planInvestigation (seeded rounds, per-run and total caps) â—„â”€â”€ conditions (baseline + interventions)
+   â”‚  preflight: apply every intervention to the snapshot before any run
+   â–¼
+for each planned run, in order:  applyIntervention â”€â–º fixedContext â”€â–º runScenario (fresh workspace,
+   new run and conversation) â”€â–º independent verifier â”€â–º InvestigationRun â”€â–º sink (SQLite)
+   â–¼
+summarizeInvestigation â”€â–º buildAttributionReport â”€â–º stored with the final state (one transaction)
 ```
 
 ### Source evidence
@@ -269,11 +269,11 @@ One investigation is one Sentry trace: an `investigation` span with child spans 
 A guard sits between context selection and delivery. It is deterministic, runs locally and makes no model call. It reads the delivered text, item metadata and stored replay results. It never reads a scenario, a planted-fault ID, an expected answer or a verification spec.
 
 ```
-retrieval ─► assembly (selection, budgets) ─► GUARD ─► delivery to the model
-                      │                         │
-                      │                         ├─ decisions per delivered item (allow / warn / demote / exclude)
-                      │                         ├─ remediation advice (never applied)
-                      └─ unguarded snapshot ◄───┴─ guarded snapshot + guard record (SQLite)
+retrieval â”€â–º assembly (selection, budgets) â”€â–º GUARD â”€â–º delivery to the model
+                      â”‚                         â”‚
+                      â”‚                         â”œâ”€ decisions per delivered item (allow / warn / demote / exclude)
+                      â”‚                         â”œâ”€ remediation advice (never applied)
+                      â””â”€ unguarded snapshot â—„â”€â”€â”€â”´â”€ guarded snapshot + guard record (SQLite)
 ```
 
 ### Where the code lives
@@ -342,6 +342,18 @@ Evidence is matched by intervention type. Removal evidence can exclude. Replacem
 ### Trace shape
 
 The guard is a `context guard` span under the agent run, after `context retrieval` and `context assembly`. It has child spans `conflict analysis`, `historical evidence lookup`, `guard decision processing` and `remediation generation`. It adds no model or tool span. See [docs/SENTRY.md](SENTRY.md).
+
+## Offline benchmark framework (P7A)
+
+`packages/autopsy/src/bench/` holds the benchmark. It is part of `autopsy` and follows its dependency rules: it uses `agent`, `context`, `storage`, `telemetry` and `verifier` through the existing public exports. No guard, context or verifier code imports it, and a test checks that.
+
+- `config.ts`: the versioned configuration, validation (seed groups must be disjoint and outside the demonstration range), planned counts, the interleaved execution order and the fingerprint. `frozen.ts` checks the committed file against the current scenarios and code.
+- `profiles.ts`: the declared sensitivity of the simulated model to each scenario's planted statement. It is simulation input and is never given to a guard.
+- `evidence-phase.ts` (phase A): finds a failing original run, ranks suspects without labels, runs replay investigations in a private database, and returns frozen, fingerprinted evidence.
+- `execute.ts` (phase B): runs every block of the frozen order with four pre-built guards and records each execution. Labels are read only after a run.
+- `metrics.ts`: pure functions from execution records to rates, intervals and paired comparisons.
+- `report.ts`: builds the results object, verifies it, and renders the Markdown summary.
+- `run.ts`: orchestrates both phases, scans every captured telemetry envelope for scenario text, task text and paths, and writes results.
 
 ## Independent verification
 

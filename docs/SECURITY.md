@@ -110,6 +110,10 @@ Implemented in P2.
 - Sentry receives counts, percentages and fixed labels only. See [docs/SENTRY.md](SENTRY.md).
 - `pnpm demo:guards` reads no `.env`, ignores credentials in the environment, never initializes Sentry and writes only to its own `-demo.db` file.
 
+## Benchmark privacy and isolation (P7A)
+
+The offline benchmark starts the real Sentry SDK with an in-memory transport and a placeholder DSN that is never contacted. It reads no `.env` file and removes provider and Sentry variables from its environment. After every 50 executions it flushes and scans the captured envelopes for scenario text, task text and temporary paths, and the results record how many were checked and how many leaked (the limit is zero). Results contain item IDs, hashes, counts and verdicts, never memory text, prompts or paths. Results go to a new directory that is not tracked. The benchmark never opens `.context-autopsy/context.db`. A test spies on `fetch` and requires zero calls. The benchmark makes no model call.
+
 ## Reporting vulnerabilities
 
 Open a private security advisory on the GitHub repository. Do not post secrets or exploit details in public issues.
