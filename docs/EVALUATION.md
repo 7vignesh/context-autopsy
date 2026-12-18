@@ -122,6 +122,64 @@ What this does and does not establish:
 - **No causal conclusion, failure rate or billed cost is established.** One run is one sample from a stochastic model. Cost was not measured, and free-tier usage was not verified against a billing record.
 - Run identifiers, model text, credentials and local paths are intentionally not recorded in the repository.
 
+## Counterfactual replay and attribution (P5)
+
+Replay asks one narrow question: when one delivered context item is removed, replaced or added, and everything else is held fixed, does the rate of verified correct outcomes change? It does not ask why the original run failed, and it does not measure how often any real model fails.
+
+### Design of an investigation
+
+- **Source.** A recorded run with a stored snapshot. A source that is a verified semantic failure is a normal investigation. A source that is INCONCLUSIVE (it never reached a verdict) can still be replayed as a **diagnostic** investigation. The report says so and does not present the source as an established failure.
+- **Conditions.** One baseline plus interventions. Every condition gets the same number of fresh runs, N. The source run is never counted as a baseline run.
+- **Held fixed.** Model, task, fixture, verifier and effective budgets are identical across conditions and equal to the source run's. If they cannot be, the investigation is labelled non-comparable and refuses to run unless explicitly allowed. A mixed investigation (live source, simulated replays, or the reverse) is always non-comparable and is never live evidence.
+- **Order.** Runs are scheduled in seeded rounds in which each condition appears once, in random order. The seed and schedule are stored.
+- **Controls.** An investigation may include a removal of an item with no suspicion signal as a control. Such a control can also show an apparent effect from noise, which is the point of having it.
+- **Selection bias.** Candidates come from rules that read the delivered text and metadata. They never use the hidden benchmark labels, which are used only offline to evaluate attribution accuracy (P7).
+
+### Statistics
+
+- Each pass rate is a proportion with a **Wilson score interval** (95%).
+- The difference between an intervention and the baseline, in percentage points, uses **Newcombe's hybrid score interval** built from the two Wilson intervals. There are no p-values.
+- Two effects are always reported separately. The **semantic** effect uses runs with a conclusive verdict (PASS or FAIL): did the intervention change how often the result was right? The **operational** effect counts every started run, with unfinished runs (budget, cancellation, provider error) as not passing: did the intervention change how often a run ended in a verified pass? An intervention can change one without the other, and the report calls opposite directions **conflicting evidence**.
+- At least 3 conclusive runs on each side are needed before an effect is described as anything but insufficient data. Below about 10 per side the intervals are rough, and the report says so.
+- Assessments: `supported_improvement` or `supported_decline` (the interval excludes no change), `observed_improvement_uncertain` or `observed_decline_uncertain` (a direction, but the interval includes no change), `no_difference_observed`, `insufficient_data`.
+- Per intervention the evidence is classified as improvement supported, regression supported, improvement or regression uncertain, no difference observed, operational effect only, conflicting, or insufficient. The investigation conclusion is conflicting when interventions or effects disagree, and is insufficient whenever baseline fidelity (every baseline run delivered the recorded payload exactly) or matched settings were not confirmed.
+- The method is named in every stored report (`wilson95+newcombe-hybrid+min3@1`). Change that string whenever an interval method, a threshold or a rule changes, so old and new reports are never confused. A stored report can be rebuilt from its stored rows and compared with the stored copy.
+
+### Limits of what this shows
+
+- An interval that includes zero does not show that there is no effect. A narrow interval around a large effect is still observational: it does not prove that the item caused the original failure.
+- The intervals assume the runs of one condition are independent and identically distributed. Runs share a model, a task and a fixture. A real model can drift, be rate limited or behave differently from run to run in ways the intervals do not capture.
+- When several interventions are compared with one baseline, the intervals are not adjusted for multiple comparisons. At 95%, about 1 comparison in 20 can look supported by chance. The report flags this.
+- Single-item interventions can miss interactions between items.
+- A static verifier PASS means the change has the expected shape. It is not a behavioral guarantee.
+- One investigation is evidence about one recorded context. It is not a failure rate and not a measured attribution accuracy. Measuring attribution accuracy requires many scenarios with real models and is P7 work.
+
+### Simulation versus live evidence
+
+Everything produced by `pnpm demo:autopsy` and by the offline tests is **simulated**: a scripted or seeded random program stands in for the model. Its behavior is written by a person and says nothing about any real model. The simulated model in the demo reads its delivered context and a seeded random stream. It is never given a condition name, a benchmark label or an expected verdict. Its numbers show that the machinery works and what its output looks like. They are not results. Reports carry an evidence kind (`simulated`, `live` or `mixed`) derived from both the source run and the replays, and every simulated output is labelled SIMULATED. No live replay has been run, so this repository contains no live attribution evidence.
+
+### Live replay workflow and budgets
+
+1. `pnpm lab:replay --list` shows recorded runs, read from a consistent snapshot of the database.
+2. `pnpm lab:replay --run <id> --candidate <revision> --repetitions N --seed S --max-total-requests M` is a **dry run**. It reads no credentials, makes no network request and sends no Sentry event. It prints the source verdict, whether the source is diagnostic, comparability, the planned runs, the effective budgets and the maximum number of model requests the plan could use. It rejects invalid plans and plans the ceiling cannot afford.
+3. The same command with `--confirm-live` runs it. It additionally requires: an explicit `--max-total-requests`, Gemini credentials, `SENTRY_DSN`, a live source run, the same provider and model as the source, and an explicit candidate for remove and replace. Configured output-token or timeout limits that are stricter than the source run `--out-db <new file>` first writes a consistent snapshot of the source database to that new file (SQLite `VACUUM INTO`, which includes committed changes still in the write-ahead log) and writes the results there, leaving the source database alone. It never overwrites an existing file and never copies a database onto itself. Without `--out-db` a live run writes into the source database. The dry run prints the exact live command, with every option that shaped the plan, quoted for PowerShell, bash and Git Bash.
+4. A run never uses more than the source run's request budget, which is at most six. A run starts only if the requests left under the investigation ceiling cover that per-run maximum. A quota, rate-limit or authentication failure stops the investigation. Nothing is retried and no other provider is used.
+
+The most requests a plan can use is `conditions x N x per-run maximum`, where the per-run maximum is the source run's request budget (at most six):
+
+| Plan                                           | Runs | Most requests at 6 per run |
+| ---------------------------------------------- | ---- | -------------------------- |
+| 1 candidate, baseline plus 1 removal, N = 5    | 10   | 60                         |
+| 2 candidates, baseline plus 2 removals, N = 3  | 9    | 54                         |
+| 2 candidates, baseline plus 2 removals, N = 5  | 15   | 90                         |
+| 2 candidates, baseline plus 2 removals, N = 10 | 30   | 180                        |
+
+A run that finishes normally usually needs fewer requests (the simulated runs use three). The ceiling is a ceiling, not an estimate of cost, and the repository records no billed cost.
+
+### The P4 pilot and replay
+
+The only live run so far is the P4 pilot recorded above: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one.
+
 ## Reproducibility requirements
 
 A results file must include: git commit SHA, package versions, Node version, OS, scenario IDs and content hashes, model and provider identifiers, parameters, N, seeds, price table, start and end times, and raw per-run records. The runner refuses to write a results file when the working tree is dirty, unless a flag marks it as such. Anyone with their own keys can rerun the suite. Differences are expected because of model nondeterminism and provider updates, and are reported as intervals, not as exact matches.

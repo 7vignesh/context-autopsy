@@ -1,6 +1,7 @@
-import { mkdirSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import type { SQLInputValue } from "node:sqlite";
 import { MIGRATIONS, checksum } from "./migrations.js";
 import type { Migration } from "./migrations.js";
@@ -13,6 +14,9 @@ export class StorageError extends Error {
       | "migration_tampered"
       | "closed"
       | "invalid_path"
+      | "not_found"
+      | "not_owner"
+      | "invalid_transition"
       | "constraint",
     message: string,
     options?: { cause?: unknown },
@@ -183,5 +187,51 @@ export class Db {
     } catch {
       // Already closed by the driver.
     }
+  }
+}
+
+const samePath = (a: string, b: string): boolean =>
+  process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+/** The real path of a file that exists, or of its folder plus its name if it does not yet. */
+function canonical(path: string): string {
+  const full = resolve(path);
+  if (existsSync(full)) return realpathSync(full);
+  const folder = dirname(full);
+  return join(existsSync(folder) ? realpathSync(folder) : folder, basename(full));
+}
+
+/**
+ * Writes a consistent copy of a database to a new file. It uses SQLite's own `VACUUM INTO` on a
+ * read-only connection, so the copy is a single transactionally consistent snapshot that includes
+ * committed changes still sitting in the write-ahead log. Copying the database, `-wal` and `-shm`
+ * files one by one cannot promise that. The source is never written. The destination must not
+ * exist, so an existing database can never be overwritten, and it must not be the source itself
+ * or one of its journal files.
+ */
+export function snapshotDatabase(source: string, destination: string): void {
+  if (source.includes("\0") || destination.includes("\0"))
+    throw new StorageError("invalid_path", "Invalid database path");
+  const from = canonical(source);
+  const to = canonical(destination);
+  if (!existsSync(from)) throw new StorageError("not_found", "The source database does not exist");
+  for (const own of [from, `${from}-wal`, `${from}-shm`, `${from}-journal`])
+    if (samePath(own, to))
+      throw new StorageError("invalid_path", "The destination is the source database");
+  if (existsSync(to)) throw new StorageError("constraint", "The destination already exists");
+  mkdirSync(dirname(to), { recursive: true });
+  // With no write-ahead log or journal on disk, no writer is active and nothing is waiting to be
+  // applied, so the file is read as immutable and SQLite creates no side files next to it. If a log
+  // exists, it is read normally, so committed changes that live only in the log are included.
+  const quiet = !existsSync(`${from}-wal`) && !existsSync(`${from}-journal`);
+  const raw = new DatabaseSync(quiet ? `${pathToFileURL(from).href}?immutable=1` : from, {
+    readOnly: true,
+  });
+  try {
+    raw.prepare("VACUUM INTO ?").run(to);
+  } catch (error) {
+    throw new StorageError("constraint", "The database could not be copied", { cause: error });
+  } finally {
+    raw.close();
   }
 }

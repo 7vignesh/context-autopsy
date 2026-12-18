@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P3 are implemented and merged. P4 (failure laboratory and independent verifier) is implemented and under review.** There is no counterfactual replay, no attribution, no guards, and no dashboard yet. **No real model has been run on the laboratory scenarios, so this repository contains no failure rates.** What exists:
+**Milestones P0 to P4 are merged. P5 (counterfactual replay and context attribution) is implemented and in review.** There are no guards and no dashboard yet. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
@@ -15,15 +15,38 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
+- P5: counterfactual replay and context attribution. A recorded run can be replayed from its stored, hash-checked context snapshot with one change at a time (remove, replace or add an item), against fresh baseline runs, on the existing runtime and independent verifier. Candidate suspicion uses transparent rules and never the hidden benchmark labels. Investigations run on a seeded schedule under per-run and investigation-wide request ceilings, are stored in SQLite (migrations 3 to 5) with immutable results and ownership leases, and produce a versioned attribution report: operational and semantic effects reported separately, with Wilson and Newcombe 95% intervals, sample sizes and stated limitations. Each investigation is one Sentry trace. `pnpm demo:autopsy` shows all of it offline with a **simulated** stochastic model. `pnpm lab:replay` is a dry run by default and needs explicit confirmation, a request ceiling and credentials for a live run; **no live replay has been run**. Nothing here proves that a context item caused a failure. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - P4: a failure laboratory. 12 hash-sealed scenarios (`benchmarks/scenarios`) over a synthetic repository: two stale-context, two contradictory-context and two cross-project tasks, each with a matched clean control. An independent verifier (`packages/verifier`) judges the final workspace with static convention checks on the TypeScript syntax tree. A PASS means the change has the expected shape, not that it is behaviorally correct. It never runs model output and does not trust the agent's own report. A runner (`packages/autopsy`) executes a scenario on the existing runtime, tracks how far the planted item got (not retrieved, excluded, selected, attempted, response received), stores the execution and verdict, and correlates them with Sentry using opaque IDs. `pnpm demo:failure` shows it with **simulated** models. `pnpm lab:pilot` is an explicit, capped live command. It has been run once by the maintainer on one scenario: the run used all six allowed requests and ended `INCOMPLETE` with an INCONCLUSIVE verdict, so no semantic result exists (see [docs/EVALUATION.md](docs/EVALUATION.md)). **This repository contains no failure rates.**
 - P3: a local context store on `node:sqlite` (`packages/storage`), validated immutable context revisions (`packages/context`), deterministic lexical retrieval, deterministic context assembly with exclusion reasons, and model request provenance captured at the request boundary. Each run's assembled context is saved as an immutable snapshot, so it can be rebuilt after a memory changes. Run `pnpm demo:provenance` for an offline demonstration with a mock model and synthetic memories. It is a plumbing demonstration, not a benchmark: delivery is recorded, influence is not. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - P2: `runAgentTask`, a bounded coding-agent runtime that works on a disposable copy of a synthetic fixture through four restricted tools (`list_files`, `read_file`, `search_files`, `apply_patch`), with request, token and tool budgets, timeout and cancellation, structured execution records, and a demo fixture in `benchmarks/fixtures/ts-notes-demo`. Workspace operations are serialized, and verification uses a complete snapshot or fails. It has only been run against mock models. No live P2 run has been made. Filesystem confinement is not an OS sandbox; see [docs/SECURITY.md](docs/SECURITY.md).
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
-Everything described under "Planned" below is a design, not working code. No benchmark has been run, and this repository contains no results. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Context guards (P6), benchmark experiments (P7) and the dashboard (P8) are not built. No benchmark has been run, and this repository contains no measured results. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
+
+## Five-minute offline quickstart
+
+Needs Node.js 22.13 or newer and pnpm. No API key, no Sentry account and no network are needed or used.
+
+```
+pnpm install
+pnpm demo:autopsy                 # about 30 to 60 seconds. Everything is SIMULATED.
+pnpm demo:autopsy --inspect       # reopen the stored reports from disk and verify them
+pnpm demo:autopsy --seed 8        # another seed: the numbers move, the method does not
+```
+
+What you will see, in order: an agent that finishes a task incorrectly and an independent verifier that says so; the context it was really given, rebuilt from a stored snapshot; a ranking of suspect items that cannot tell two conflicting items apart; a screening investigation with fresh baselines and a removal for each suspect plus a control; a follow-up with a replace and an add; a diagnostic investigation of a source run that never reached a verdict; and, for each, sample sizes, 95% intervals, the operational and the semantic effect side by side, and the limits of the evidence. The reports are then rebuilt from the database rows to prove they are reproducible.
+
+Files written: `.context-autopsy/demo/autopsy-demo.db` (its own database, git-ignored) and `autopsy-demo-export.json` next to it, a sanitized export of IDs, hashes, counts and statistics (no memory or correction text). The demo reads no `.env` and sends nothing to Sentry. To plan a replay of a real recorded run without running it:
+
+```
+pnpm lab:replay --list
+pnpm lab:replay --run <run ID> --candidate <revision> --repetitions 3 --max-total-requests 36
+```
+
+That prints the plan and the most model requests it could ever use. It is a dry run: no credentials, no network, and the source database is not modified.
 
 ## Problem
 
@@ -36,11 +59,11 @@ An agent can finish with no errors and still be wrong. The usual causes are cont
 
 Error-based observability does not flag these runs, because nothing failed. Reading the trace rarely shows which context item caused the wrong answer.
 
-## Approach (planned)
+## Approach
 
 1. **Context provenance.** Record every context item an agent receives (source, project, timestamp, retrieval rank, content hash) and link it to the spans that consumed it.
 2. **Independent verification.** Judge outcomes with deterministic checks against fixture ground truth. An LLM may assist but is never the only verifier.
-3. **Controlled counterfactual replay.** Re-run the task in a disposable fixture with a suspect item removed or replaced, several times, and compare verified outcomes against a baseline with the same number of repeats.
+3. **Controlled counterfactual replay (P5, implemented).** Re-run the task in a disposable fixture with a suspect item removed or replaced, several times, and compare verified outcomes against a baseline with the same number of repeats.
 4. **Attribution with stated uncertainty.** Report which items changed outcomes and how often, with sample sizes. One successful replay is never reported as proof of causality.
 5. **Guards.** Basic and enhanced context guards that block or repair suspicious context, evaluated against a no-guard baseline.
 
@@ -51,7 +74,7 @@ apps/web              Investigation dashboard (P8)
 packages/agent        Model adapter (P1) and agent runtime with restricted tools (P2), implemented
 packages/context      Context model, ranking, assembly, provenance interfaces (P3, implemented)
 packages/verifier     Independent outcome verification (P4, implemented)
-packages/autopsy      Failure laboratory (P4, implemented); replay and attribution (P5), guards (P6)
+packages/autopsy        Failure laboratory (P4); replay, investigations and attribution (P5), implemented; guards (P6)
 packages/telemetry    Sentry instrumentation and redaction (P1, implemented)
 packages/storage      SQLite persistence, retrieval provider, provenance store (P3, implemented)
 benchmarks/           Scenarios, fixtures, runner, results (P4, P7)
@@ -85,6 +108,8 @@ pnpm demo:provenance     # offline context provenance demo (mock model)
 pnpm demo:failure        # offline failure laboratory demo (SIMULATED model behavior)
 pnpm lab:build           # re-seal benchmarks/scenarios after editing the catalog
 pnpm lab:pilot --scenario <id> --confirm-live   # live, one scenario, up to 6 requests (not run in CI)
+pnpm demo:autopsy        # offline counterfactual replay demo (SIMULATED), see the quickstart
+pnpm lab:replay --run <id> --candidate <revision>   # dry run by default; --confirm-live needs a ceiling and credentials
 ```
 
 `pnpm format` rewrites files with Prettier. `pnpm build` runs `build` scripts in workspace packages that define one; none do yet.

@@ -171,6 +171,211 @@ CREATE TRIGGER verdicts_immutable BEFORE UPDATE ON verdicts
 BEGIN SELECT RAISE(ABORT, 'verdicts are immutable'); END;
 `,
   },
+  {
+    version: 3,
+    name: "tool-execution-history",
+    sql: `
+CREATE TABLE tool_executions (
+  run_id TEXT NOT NULL REFERENCES agent_runs(run_id),
+  call_index INTEGER NOT NULL CHECK (call_index >= 1),
+  request_id TEXT REFERENCES model_requests(request_id),
+  tool_name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('success','error','rejected','cancelled')),
+  error_code TEXT,
+  duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+  summary_json TEXT NOT NULL,
+  PRIMARY KEY (run_id, call_index)
+) STRICT;
+
+CREATE TRIGGER tool_executions_immutable BEFORE UPDATE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are immutable'); END;
+`,
+  },
+  {
+    version: 4,
+    name: "investigations",
+    sql: `
+CREATE TABLE investigations (
+  investigation_id TEXT PRIMARY KEY,
+  schema_version INTEGER NOT NULL,
+  source_run_id TEXT NOT NULL REFERENCES agent_runs(run_id),
+  source_snapshot_id TEXT NOT NULL REFERENCES assembly_snapshots(snapshot_id),
+  source_payload_hash TEXT,
+  scenario_id TEXT NOT NULL,
+  scenario_hash TEXT NOT NULL,
+  fixture_hash TEXT NOT NULL,
+  task_hash TEXT NOT NULL,
+  source_provider TEXT NOT NULL,
+  source_model TEXT NOT NULL,
+  source_mode TEXT NOT NULL CHECK (source_mode IN ('simulated','live')),
+  verifier_version TEXT NOT NULL,
+  source_result TEXT NOT NULL CHECK (source_result IN ('PASS','FAIL','INCONCLUSIVE')),
+  diagnostic INTEGER NOT NULL CHECK (diagnostic IN (0, 1)),
+  target_json TEXT NOT NULL,
+  budgets_json TEXT NOT NULL,
+  comparable INTEGER NOT NULL CHECK (comparable IN (0, 1)),
+  comparability_json TEXT NOT NULL,
+  seed TEXT NOT NULL,
+  repetitions INTEGER NOT NULL CHECK (repetitions >= 1),
+  per_run_request_cap INTEGER NOT NULL CHECK (per_run_request_cap BETWEEN 1 AND 6),
+  max_total_requests INTEGER NOT NULL CHECK (max_total_requests >= 1),
+  planned_runs INTEGER NOT NULL CHECK (planned_runs >= 1),
+  funded_runs INTEGER NOT NULL CHECK (funded_runs >= 0),
+  candidates_json TEXT,
+  state TEXT NOT NULL CHECK (state IN ('running','completed','partial','cancelled','abandoned')),
+  baseline_fidelity TEXT CHECK (baseline_fidelity IN ('passed','failed','not_evaluated')),
+  matched_settings TEXT CHECK (matched_settings IN ('passed','failed','not_evaluated')),
+  requests_observed INTEGER NOT NULL DEFAULT 0 CHECK (requests_observed >= 0),
+  requests_reserved INTEGER NOT NULL DEFAULT 0 CHECK (requests_reserved >= 0),
+  trace_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+) STRICT;
+CREATE INDEX idx_investigations_state ON investigations(state);
+CREATE INDEX idx_investigations_source ON investigations(source_run_id);
+
+CREATE TABLE investigation_candidates (
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  rank INTEGER NOT NULL CHECK (rank >= 1),
+  revision_id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 1),
+  score REAL NOT NULL CHECK (score >= 0 AND score <= 1),
+  selected_manually INTEGER NOT NULL CHECK (selected_manually IN (0, 1)),
+  signals_json TEXT NOT NULL,
+  PRIMARY KEY (investigation_id, rank)
+) STRICT;
+
+CREATE TABLE investigation_conditions (
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  condition_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('baseline','remove','replace','add')),
+  spec_json TEXT NOT NULL,
+  manifest_json TEXT,
+  PRIMARY KEY (investigation_id, condition_id)
+) STRICT;
+
+CREATE TABLE investigation_runs (
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  run_index INTEGER NOT NULL CHECK (run_index >= 0),
+  condition_id TEXT NOT NULL,
+  repetition INTEGER NOT NULL CHECK (repetition >= 1),
+  status TEXT NOT NULL CHECK (status IN ('planned','running','completed','cancelled','failed_to_run','skipped_budget','skipped_cancelled','interrupted','skipped_interrupted')),
+  replay_run_id TEXT REFERENCES agent_runs(run_id),
+  snapshot_id TEXT REFERENCES assembly_snapshots(snapshot_id),
+  payload_hash TEXT,
+  manifest_json TEXT,
+  verdict TEXT CHECK (verdict IN ('PASS','FAIL','INCONCLUSIVE')),
+  outcome_class TEXT CHECK (outcome_class IN ('verified_pass','semantic_failure','incomplete_run','infrastructure_error')),
+  requests_observed INTEGER CHECK (requests_observed >= 0),
+  requests_reserved INTEGER CHECK (requests_reserved >= 0),
+  input_tokens INTEGER CHECK (input_tokens >= 0),
+  output_tokens INTEGER CHECK (output_tokens >= 0),
+  latency_ms INTEGER CHECK (latency_ms >= 0),
+  trace_id TEXT,
+  error_code TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (investigation_id, run_index),
+  UNIQUE (investigation_id, condition_id, repetition),
+  FOREIGN KEY (investigation_id, condition_id) REFERENCES investigation_conditions(investigation_id, condition_id)
+) STRICT;
+CREATE INDEX idx_investigation_runs_replay ON investigation_runs(replay_run_id);
+
+CREATE TABLE investigation_reports (
+  report_id TEXT PRIMARY KEY,
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  schema_version INTEGER NOT NULL,
+  method_version TEXT NOT NULL,
+  report_hash TEXT NOT NULL,
+  report_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (investigation_id, schema_version, method_version)
+) STRICT;
+
+-- A finished investigation, its plan and its report never change, and nothing here is deleted.
+CREATE TRIGGER investigations_terminal BEFORE UPDATE ON investigations
+WHEN OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'a finished investigation is immutable'); END;
+CREATE TRIGGER investigations_no_delete BEFORE DELETE ON investigations
+BEGIN SELECT RAISE(ABORT, 'investigations are never deleted'); END;
+CREATE TRIGGER investigation_candidates_immutable BEFORE UPDATE ON investigation_candidates
+BEGIN SELECT RAISE(ABORT, 'candidate rankings are immutable'); END;
+CREATE TRIGGER investigation_candidates_no_delete BEFORE DELETE ON investigation_candidates
+BEGIN SELECT RAISE(ABORT, 'candidate rankings are never deleted'); END;
+CREATE TRIGGER investigation_conditions_immutable BEFORE UPDATE ON investigation_conditions
+BEGIN SELECT RAISE(ABORT, 'conditions are immutable'); END;
+CREATE TRIGGER investigation_conditions_no_delete BEFORE DELETE ON investigation_conditions
+BEGIN SELECT RAISE(ABORT, 'conditions are never deleted'); END;
+CREATE TRIGGER investigation_runs_terminal BEFORE UPDATE ON investigation_runs
+WHEN OLD.status NOT IN ('planned','running')
+BEGIN SELECT RAISE(ABORT, 'a finished run is immutable'); END;
+CREATE TRIGGER investigation_runs_no_delete BEFORE DELETE ON investigation_runs
+BEGIN SELECT RAISE(ABORT, 'investigation runs are never deleted'); END;
+CREATE TRIGGER investigation_runs_not_source BEFORE UPDATE ON investigation_runs
+WHEN NEW.replay_run_id IS NOT NULL AND NEW.replay_run_id = (SELECT source_run_id FROM investigations WHERE investigation_id = NEW.investigation_id)
+BEGIN SELECT RAISE(ABORT, 'the source run cannot be a replay run'); END;
+CREATE TRIGGER investigation_reports_immutable BEFORE UPDATE ON investigation_reports
+BEGIN SELECT RAISE(ABORT, 'reports are immutable'); END;
+CREATE TRIGGER investigation_reports_no_delete BEFORE DELETE ON investigation_reports
+BEGIN SELECT RAISE(ABORT, 'reports are never deleted'); END;
+`,
+  },
+  {
+    version: 5,
+    name: "investigation-leases-and-provider-stop",
+    sql: `
+-- Who is running an investigation, so one process cannot take over another's live work.
+CREATE TABLE investigation_leases (
+  investigation_id TEXT PRIMARY KEY REFERENCES investigations(investigation_id),
+  owner_id TEXT NOT NULL,
+  acquired_at TEXT NOT NULL,
+  heartbeat_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+) STRICT;
+
+-- Conditions keep the order they were planned in.
+ALTER TABLE investigation_conditions ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0;
+
+-- A run can now be skipped because the provider failed (quota, rate limit, authentication).
+-- SQLite cannot change a CHECK, so the table is rebuilt with its rows, indexes and triggers.
+CREATE TABLE investigation_runs_v5 (
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  run_index INTEGER NOT NULL CHECK (run_index >= 0),
+  condition_id TEXT NOT NULL,
+  repetition INTEGER NOT NULL CHECK (repetition >= 1),
+  status TEXT NOT NULL CHECK (status IN ('planned','running','completed','cancelled','failed_to_run','skipped_budget','skipped_cancelled','interrupted','skipped_interrupted','skipped_provider_failure')),
+  replay_run_id TEXT REFERENCES agent_runs(run_id),
+  snapshot_id TEXT REFERENCES assembly_snapshots(snapshot_id),
+  payload_hash TEXT,
+  manifest_json TEXT,
+  verdict TEXT CHECK (verdict IN ('PASS','FAIL','INCONCLUSIVE')),
+  outcome_class TEXT CHECK (outcome_class IN ('verified_pass','semantic_failure','incomplete_run','infrastructure_error')),
+  requests_observed INTEGER CHECK (requests_observed >= 0),
+  requests_reserved INTEGER CHECK (requests_reserved >= 0),
+  input_tokens INTEGER CHECK (input_tokens >= 0),
+  output_tokens INTEGER CHECK (output_tokens >= 0),
+  latency_ms INTEGER CHECK (latency_ms >= 0),
+  trace_id TEXT,
+  error_code TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (investigation_id, run_index),
+  UNIQUE (investigation_id, condition_id, repetition),
+  FOREIGN KEY (investigation_id, condition_id) REFERENCES investigation_conditions(investigation_id, condition_id)
+) STRICT;
+INSERT INTO investigation_runs_v5 SELECT investigation_id, run_index, condition_id, repetition, status, replay_run_id, snapshot_id, payload_hash, manifest_json, verdict, outcome_class, requests_observed, requests_reserved, input_tokens, output_tokens, latency_ms, trace_id, error_code, updated_at FROM investigation_runs;
+DROP TABLE investigation_runs;
+ALTER TABLE investigation_runs_v5 RENAME TO investigation_runs;
+CREATE INDEX idx_investigation_runs_replay ON investigation_runs(replay_run_id);
+CREATE TRIGGER investigation_runs_terminal BEFORE UPDATE ON investigation_runs
+WHEN OLD.status NOT IN ('planned','running')
+BEGIN SELECT RAISE(ABORT, 'a finished run is immutable'); END;
+CREATE TRIGGER investigation_runs_no_delete BEFORE DELETE ON investigation_runs
+BEGIN SELECT RAISE(ABORT, 'investigation runs are never deleted'); END;
+CREATE TRIGGER investigation_runs_not_source BEFORE UPDATE ON investigation_runs
+WHEN NEW.replay_run_id IS NOT NULL AND NEW.replay_run_id = (SELECT source_run_id FROM investigations WHERE investigation_id = NEW.investigation_id)
+BEGIN SELECT RAISE(ABORT, 'the source run cannot be a replay run'); END;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

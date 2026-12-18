@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LanguageModel } from "ai";
 import type { Telemetry } from "@context-autopsy/telemetry";
-import { assembleContext, traceExposure } from "@context-autopsy/context";
+import { assembleContext, reconstructContext, traceExposure } from "@context-autopsy/context";
 import type { Exposure } from "@context-autopsy/context";
 import { contextAttributes, labAttributes } from "@context-autopsy/telemetry";
 import type { LabLabels, LabOutcome, LabOutcomeClass } from "@context-autopsy/telemetry";
@@ -95,7 +95,8 @@ export interface RequestSummary {
 }
 
 export interface ContextRunSummary {
-  readonly retrievalId: string;
+  /** Undefined when the context was fixed (a replay) and no retrieval ran. */
+  readonly retrievalId: string | undefined;
   readonly snapshotId: string;
   readonly candidates: number;
   readonly included: number;
@@ -108,6 +109,12 @@ export interface ContextRunSummary {
 export interface AgentTaskOptions {
   /** Retrieve and assemble context for this run. Omit to run with no retrieved context. */
   readonly context?: ContextOptions;
+  /**
+   * Deliver exactly this recorded or intervened snapshot. No retrieval or assembly runs and the
+   * current memory state is never read. The snapshot must belong to this run, and it is rebuilt and
+   * hash-checked before any request. Cannot be combined with context.
+   */
+  readonly fixedContext?: { readonly snapshot: AssemblySnapshot };
   /** Records runs, retrievals, snapshots and model requests. If recording fails, the run fails. */
   readonly provenance?: ProvenanceStore;
   readonly task: AgentTask;
@@ -186,6 +193,23 @@ function validateTask(task: AgentTask): void {
   }
   if (typeof task.fixtureDir !== "string" || task.fixtureDir === "")
     bad("A fixture directory is required");
+}
+
+function validateFixedContext(options: AgentTaskOptions, runId: string): void {
+  if (options.fixedContext === undefined) return;
+  if (options.context !== undefined) {
+    throw new AgentError("configuration", "fixedContext and context are mutually exclusive");
+  }
+  if (options.fixedContext.snapshot.runId !== runId) {
+    throw new AgentError("configuration", "The fixed snapshot belongs to a different run");
+  }
+  try {
+    reconstructContext(options.fixedContext.snapshot);
+  } catch (error) {
+    throw new AgentError("context_error", "The fixed context failed verification", {
+      cause: error,
+    });
+  }
 }
 
 /**
@@ -309,6 +333,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
             runStarted = true;
           }
           validateTask(options.task);
+          validateFixedContext(options, runId);
           if (options.signal?.aborted) throw new AgentError("cancelled", "Cancelled before start");
           if (options.context !== undefined) {
             const ctx = options.context;
@@ -378,6 +403,29 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
               excluded: snapshot.excluded.length,
               deduplicated: retrieval.deduplicated.length,
               assemblyChars: snapshot.payloadChars,
+              requestsWithContext: 0,
+            };
+          }
+          if (options.fixedContext !== undefined) {
+            snapshot = options.fixedContext.snapshot;
+            const fixed = snapshot;
+            record(() => options.provenance?.recordSnapshot(fixed));
+            if (fixed.payload !== undefined && fixed.payloadHash !== undefined) {
+              delivery = {
+                text: fixed.payload,
+                snapshotId: fixed.snapshotId,
+                payloadHash: fixed.payloadHash,
+                revisionIds: fixed.included.map((entry) => entry.revisionId),
+              };
+            }
+            contextSummary = {
+              retrievalId: undefined,
+              snapshotId: fixed.snapshotId,
+              candidates: 0,
+              included: fixed.included.length,
+              excluded: fixed.excluded.length,
+              deduplicated: 0,
+              assemblyChars: fixed.payloadChars,
               requestsWithContext: 0,
             };
           }
@@ -486,6 +534,26 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
         if (runStarted) {
           try {
             record(() =>
+              options.provenance?.recordToolExecutions(
+                runId,
+                history.map((h) => ({
+                  callIndex: h.index,
+                  requestId: h.requestId,
+                  toolName: h.toolName,
+                  status: h.status,
+                  errorCode: h.errorCode,
+                  durationMs: h.durationMs,
+                  summary: h.summary,
+                })),
+              ),
+            );
+          } catch (error) {
+            failure ??= toAgentError(error);
+          }
+        }
+        if (runStarted) {
+          try {
+            record(() =>
               options.provenance?.finishRun({
                 runId,
                 finishedAt: new Date().toISOString(),
@@ -510,7 +578,9 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                   ...(retrievalMs !== undefined ? { retrievalMs } : {}),
                   requestsWithContext: contextSummary.requestsWithContext,
                   snapshotId: contextSummary.snapshotId,
-                  retrievalId: contextSummary.retrievalId,
+                  ...(contextSummary.retrievalId !== undefined
+                    ? { retrievalId: contextSummary.retrievalId }
+                    : {}),
                 },
               }
             : {}),

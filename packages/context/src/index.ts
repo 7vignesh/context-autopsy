@@ -16,6 +16,14 @@ export type {
   SelectionConfig,
 } from "./assembly.js";
 export { ContextError } from "./errors.js";
+export { INTERVENTION_TYPES, applyIntervention } from "./intervention.js";
+export type {
+  InterventionItem,
+  InterventionManifest,
+  InterventionResult,
+  InterventionSpec,
+  InterventionType,
+} from "./intervention.js";
 export { EXPOSURE_STAGES, traceExposure } from "./exposure.js";
 export type { Exposure, ExposureRequest, ExposureStage } from "./exposure.js";
 export type { ContextErrorCode } from "./errors.js";
@@ -26,6 +34,7 @@ export type {
   RequestTransition,
   RunFinish,
   RunRecord,
+  ToolExecutionRow,
 } from "./provenance.js";
 export {
   DEFAULT_TOP_K,

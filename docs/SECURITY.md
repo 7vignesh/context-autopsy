@@ -87,9 +87,15 @@ Implemented in P2.
 ## Replay safety
 
 - Replays use disposable copies of synthetic fixtures. Replaying against real user data is not supported.
-- Interventions (removing or replacing context) apply to the in-memory prompt assembly, not to the source memory store.
-- Each replay is independent, with no shared state between replays.
-- Replay costs are bounded by configured maximum runs and a budget limit.
+- Interventions apply to a copy of the recorded snapshot, never to the source memory store or to the source run's records. A database trigger forbids using the source run as a replay run, and finished investigations, runs, reports and conditions are immutable and never deleted.
+- A replay starts from a stored snapshot whose hashes are verified, so tampered evidence is rejected before any run. Nothing current is read: the live memory store plays no part.
+- Each replay is independent: a new run, a new conversation, a fresh workspace and a fresh model object.
+- Replay costs are bounded twice: a per-run request ceiling (the source run's budget, never above six) and an investigation-wide ceiling. A quota, rate-limit or authentication failure stops a live investigation. Nothing is retried and no other provider or model is tried.
+- Correction and added text is supplied by the operator and validated like any context item. The hidden ground truth is never used to rank candidates or as correction content. Condition specs and manifests store IDs and content hashes, not text. The sanitized export carries no memory, correction, prompt, patch or path text.
+- `pnpm lab:replay` is a dry run by default. It reads a consistent snapshot of the database (SQLite `VACUUM INTO` on a read-only connection, into a temporary file that is removed afterwards), loads no `.env`, initializes no Sentry and creates no model. A live run needs `--confirm-live`, an explicit request ceiling, valid configuration and a comparable live source, and every check runs before any request.
+- `pnpm demo:autopsy` reads no `.env`, ignores credentials in the environment, never initializes Sentry and writes only to its own `-demo.db` file. It refuses any other database name, including the default context database.
+- **Recovery.** An investigation has an owner and a lease. Only the owner writes, and every write renews the lease. Recovery marks only investigations whose lease has expired, so a second process cannot abandon work another process is doing. Recovery writes records only and never makes a request.
+- Local databases may hold synthetic memory text and snapshots. They are git-ignored, never exported unsanitized and never sent to Sentry.
 
 ## Reporting vulnerabilities
 

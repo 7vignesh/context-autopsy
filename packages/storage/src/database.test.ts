@@ -6,6 +6,9 @@ import { cleanup, memoryDb, tempDbPath, track } from "./test-support.js";
 
 afterEach(cleanup);
 
+/** A version one past the built-in migrations, for tests that add their own. */
+const NEXT_VERSION = MIGRATIONS.length + 1;
+
 const tables = (db: Db): string[] =>
   db
     .all(
@@ -21,10 +24,17 @@ describe("initialization and migrations", () => {
       "assembly_snapshots",
       "context_items",
       "context_revisions",
+      "investigation_candidates",
+      "investigation_conditions",
+      "investigation_leases",
+      "investigation_reports",
+      "investigation_runs",
+      "investigations",
       "lab_executions",
       "model_requests",
       "retrievals",
       "schema_migrations",
+      "tool_executions",
       "verdicts",
     ]);
     const applied = db.all("SELECT version, name, checksum FROM schema_migrations");
@@ -51,7 +61,7 @@ describe("initialization and migrations", () => {
     );
     first.close();
     const extra = {
-      version: 3,
+      version: NEXT_VERSION,
       name: "extra",
       sql: "CREATE TABLE extra_table (id INTEGER PRIMARY KEY) STRICT;",
     };
@@ -60,28 +70,28 @@ describe("initialization and migrations", () => {
     expect(second.get("SELECT COUNT(*) AS n FROM context_items")).toEqual({ n: 1 });
     expect(
       second.all("SELECT version FROM schema_migrations ORDER BY version").map((r) => r["version"]),
-    ).toEqual([1, 2, 3]);
+    ).toEqual([...MIGRATIONS.map((m) => m.version), NEXT_VERSION]);
   });
 
   it("rolls back a failing migration completely", async () => {
     const path = await tempDbPath();
     const broken = {
-      version: 3,
+      version: NEXT_VERSION,
       name: "broken",
       sql: "CREATE TABLE half (id INTEGER) STRICT; THIS IS NOT SQL;",
     };
     expect(() => Db.open({ path, migrations: [...MIGRATIONS, broken] })).toThrow(StorageError);
     const db = track(Db.open({ path }));
     expect(tables(db)).not.toContain("half");
-    expect(db.all("SELECT version FROM schema_migrations").map((r) => r["version"])).toEqual([
-      1, 2,
-    ]);
+    expect(db.all("SELECT version FROM schema_migrations").map((r) => r["version"])).toEqual(
+      MIGRATIONS.map((m) => m.version),
+    );
   });
 
   it("refuses a database from a newer version or with an edited migration", async () => {
     const path = await tempDbPath();
     const extra = {
-      version: 3,
+      version: NEXT_VERSION,
       name: "extra",
       sql: "CREATE TABLE extra_table (id INTEGER) STRICT;",
     };

@@ -182,7 +182,7 @@ export async function runProvenanceDemo(
 
   const snapshot = store.getSnapshot(result.context.snapshotId);
   if (snapshot === undefined) throw new Error("Snapshot was not persisted");
-  const retrieval = store.getRetrieval(result.context.retrievalId);
+  const retrieval = store.getRetrieval(result.context.retrievalId ?? "");
   const stored = JSON.parse(String(retrieval?.["candidates_json"])) as {
     itemId: string;
     rank: number;

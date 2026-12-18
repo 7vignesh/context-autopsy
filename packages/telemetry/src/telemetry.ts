@@ -124,6 +124,92 @@ export interface RunHandle {
   ): Promise<T>;
 }
 
+export const INVESTIGATION_PHASES = [
+  "source_reconstruction",
+  "candidate_analysis",
+  "intervention_preparation",
+  "attribution",
+] as const;
+export type InvestigationPhase = (typeof INVESTIGATION_PHASES)[number];
+const PHASE_NAMES: Record<InvestigationPhase, string> = {
+  source_reconstruction: "source reconstruction",
+  candidate_analysis: "candidate analysis",
+  intervention_preparation: "intervention preparation",
+  attribution: "attribution calculation",
+};
+
+export type InterventionKind = "baseline" | "remove" | "replace" | "add";
+export type CheckResult = "passed" | "failed" | "not_evaluated";
+export type EffectAssessment =
+  | "supported_improvement"
+  | "supported_decline"
+  | "observed_improvement_uncertain"
+  | "observed_decline_uncertain"
+  | "no_difference_observed"
+  | "insufficient_data";
+
+/**
+ * Facts about an investigation, a phase or one replay. Counts, fixed labels and signed effects
+ * only. Unknown values are left out, never written as zero.
+ */
+export interface InvestigationAttrs {
+  readonly state?: "completed" | "partial" | "cancelled";
+  readonly interventionType?: InterventionKind;
+  readonly repetition?: number;
+  readonly runIndex?: number;
+  readonly plannedRuns?: number;
+  readonly attemptedRuns?: number;
+  readonly completedRuns?: number;
+  readonly conclusiveRuns?: number;
+  readonly inconclusiveRuns?: number;
+  readonly infrastructureErrors?: number;
+  readonly cancelledRuns?: number;
+  readonly conditions?: number;
+  readonly candidates?: number;
+  readonly candidatesInsufficient?: boolean;
+  readonly comparable?: boolean;
+  /** Derived from both the source run and the replays. `mixed` is never live evidence. */
+  readonly evidence?: "simulated" | "live" | "mixed";
+  readonly diagnostic?: boolean;
+  readonly baselineFidelity?: CheckResult;
+  readonly matchedSettings?: CheckResult;
+  readonly verdict?: "PASS" | "FAIL" | "INCONCLUSIVE";
+  readonly outcomeClass?: LabOutcomeClass;
+  /** Semantic effect in percentage points, from -100 to 100. */
+  readonly effectPp?: number;
+  readonly operationalEffectPp?: number;
+  readonly assessment?: EffectAssessment;
+  readonly modelRequests?: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+}
+
+export interface InvestigationHandle {
+  /** `inv_<uuid>` */
+  readonly investigationId: string;
+  readonly traceId?: string;
+  /** Runs one named phase in its own span under the investigation. */
+  phase<T>(
+    phase: InvestigationPhase,
+    fn: () => Promise<T> | T,
+    describe?: (result: T) => InvestigationAttrs,
+  ): Promise<T>;
+  /**
+   * Runs one replay in its own span. The agent run, model and tool spans created inside `fn`
+   * nest under it, so they share the investigation's trace. No model span is added here.
+   */
+  replay<T>(
+    info: Pick<InvestigationAttrs, "interventionType" | "repetition" | "runIndex">,
+    fn: () => Promise<T>,
+    describe?: (result: T) => InvestigationAttrs,
+  ): Promise<T>;
+  recordOutcome(outcome: InvestigationAttrs): void;
+}
+
+export interface InvestigationContext {
+  /** `inv_<uuid>` */
+  readonly investigationId: string;
+}
 export type LogLevel = "info" | "warn" | "error";
 
 /**
@@ -137,6 +223,11 @@ export interface Telemetry {
   readonly enabled: boolean;
   readonly config: TelemetryConfig;
   runAgent<T>(context: RunContext, fn: (run: RunHandle) => Promise<T>): Promise<T>;
+  /** Opens an investigation span. Replays started inside it join the same trace. */
+  investigate<T>(
+    context: InvestigationContext,
+    fn: (investigation: InvestigationHandle) => Promise<T>,
+  ): Promise<T>;
   log(
     level: LogLevel,
     event: LogEvent,
@@ -178,6 +269,7 @@ const EXCLUDED_INTEGRATIONS = new Set([
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const FAILURE_CLASS_PATTERN = /^[a-z_]{1,40}$/;
+const INVESTIGATION_ID_PATTERN = /^inv_[0-9a-f-]{36}$/;
 const DEFAULT_TIMEOUT_MS = 5000;
 
 let instance: Telemetry | undefined;
@@ -430,10 +522,87 @@ function createTelemetry(config: TelemetryConfig): Telemetry {
     });
   }
 
+  async function investigate<T>(
+    context: InvestigationContext,
+    fn: (investigation: InvestigationHandle) => Promise<T>,
+  ): Promise<T> {
+    const id = context.investigationId;
+    if (!INVESTIGATION_ID_PATTERN.test(id)) throw new Error("investigationId must be inv_<uuid>");
+    const startedAt = performance.now();
+    // A fresh isolation scope gives each investigation its own trace, like each agent run.
+    return Sentry.withIsolationScope(() =>
+      Sentry.startSpan(
+        {
+          name: "investigation",
+          op: "context_autopsy.investigation",
+          attributes: { "context_autopsy.investigation.id": id },
+        },
+        async (span) => {
+          const handle: InvestigationHandle = {
+            investigationId: id,
+            ...(enabled ? { traceId: span.spanContext().traceId } : {}),
+            phase: (phase, run, describe) => {
+              if (!(INVESTIGATION_PHASES as readonly string[]).includes(phase))
+                throw new Error("Unsupported investigation phase");
+              return Sentry.startSpan(
+                {
+                  name: PHASE_NAMES[phase],
+                  op: `context_autopsy.investigation.${phase.replaceAll("_", "-")}`,
+                  attributes: {
+                    "context_autopsy.investigation.id": id,
+                    "context_autopsy.investigation.phase": phase,
+                  },
+                },
+                async (child) => {
+                  const result = await run();
+                  if (describe !== undefined)
+                    child.setAttributes(investigationAttributes(describe(result)));
+                  return result;
+                },
+              );
+            },
+            replay: (info, run, describe) => {
+              const started = performance.now();
+              return Sentry.startSpan(
+                {
+                  name: "replay execution",
+                  op: "context_autopsy.replay",
+                  attributes: {
+                    "context_autopsy.investigation.id": id,
+                    ...investigationAttributes(info),
+                  },
+                },
+                async (child) => {
+                  const result = await run();
+                  child.setAttributes({
+                    ...(describe !== undefined ? investigationAttributes(describe(result)) : {}),
+                    "context_autopsy.investigation.duration_ms": Math.round(
+                      performance.now() - started,
+                    ),
+                  });
+                  return result;
+                },
+              );
+            },
+            recordOutcome(outcome) {
+              span.setAttributes({
+                ...investigationAttributes(outcome),
+                "context_autopsy.investigation.duration_ms": Math.round(
+                  performance.now() - startedAt,
+                ),
+              });
+            },
+          };
+          return fn(handle);
+        },
+      ),
+    );
+  }
   return {
     enabled,
     config,
     runAgent,
+    investigate,
     log,
     async flush(timeoutMs = DEFAULT_TIMEOUT_MS) {
       if (!enabled) return { status: "disabled" };
@@ -532,6 +701,45 @@ export function labAttributes(lab: Partial<LabOutcome>): Record<string, string |
   return attrs;
 }
 
+/** Maps investigation facts to allowlisted attribute names. Unknown values are omitted, never zero. */
+export function investigationAttributes(
+  facts: InvestigationAttrs,
+): Record<string, string | number | boolean> {
+  const attrs: Record<string, string | number | boolean> = {};
+  const set = (key: string, value: string | number | boolean | undefined): void => {
+    if (value !== undefined) attrs[`context_autopsy.investigation.${key}`] = value;
+  };
+  const pp = (value: number | undefined): number | undefined =>
+    value === undefined ? undefined : Math.round(value * 100) / 100;
+  set("state", facts.state);
+  set("intervention_type", facts.interventionType);
+  set("repetition", facts.repetition);
+  set("run_index", facts.runIndex);
+  set("planned_runs", facts.plannedRuns);
+  set("attempted_runs", facts.attemptedRuns);
+  set("completed_runs", facts.completedRuns);
+  set("conclusive_runs", facts.conclusiveRuns);
+  set("inconclusive_runs", facts.inconclusiveRuns);
+  set("infrastructure_errors", facts.infrastructureErrors);
+  set("cancelled_runs", facts.cancelledRuns);
+  set("conditions", facts.conditions);
+  set("candidates", facts.candidates);
+  set("candidates_insufficient", facts.candidatesInsufficient);
+  set("comparable", facts.comparable);
+  set("evidence", facts.evidence);
+  set("diagnostic", facts.diagnostic);
+  set("baseline_fidelity", facts.baselineFidelity);
+  set("matched_settings", facts.matchedSettings);
+  set("verdict", facts.verdict);
+  set("outcome_class", facts.outcomeClass);
+  set("effect_pp", pp(facts.effectPp));
+  set("operational_effect_pp", pp(facts.operationalEffectPp));
+  set("assessment", facts.assessment);
+  set("model_requests", facts.modelRequests);
+  set("input_tokens", facts.inputTokens);
+  set("output_tokens", facts.outputTokens);
+  return attrs;
+}
 function emitMetrics(outcome: RunOutcome, durationMs: number): void {
   const attributes = {
     status: outcome.status,

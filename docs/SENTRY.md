@@ -86,6 +86,45 @@ A verified semantic failure and an infrastructure error look different in Sentry
 
 The verdict is a static convention check result (see ARCHITECTURE.md), not a behavioral one. Not sent: expected values, observed values, check IDs, evidence (files and lines), source code, memory text, project names, scenario names or descriptions, paths, or any hash. Tests with ground-truth strings, source identifiers and memory text assert none appear in the outgoing items.
 
+## Investigation traces (P5)
+
+One investigation is one trace, with its own trace ID.
+
+```
+investigation                      context_autopsy.investigation
+├─ source reconstruction           context_autopsy.investigation.source-reconstruction
+├─ candidate analysis              context_autopsy.investigation.candidate-analysis
+├─ intervention preparation        context_autopsy.investigation.intervention-preparation
+├─ replay execution (one per run)  context_autopsy.replay
+│   └─ agent run (existing)        context_autopsy.run  → model and tool spans (existing)
+└─ attribution calculation         context_autopsy.investigation.attribution
+```
+
+The agent, model and tool spans are the ones the runtime already creates. Investigations add no model span and no tool span. The `trace_id` of each replay run and of the investigation is stored in SQLite, so a stored run can be matched to its trace.
+
+Exact-key attributes, all on the allowlist (any other key, or a value that fails its rule, is dropped):
+
+| Attribute (`context_autopsy.investigation.`)                                                                                                                      | Value                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `id`                                                                                                                                                              | opaque `inv_<uuid>`                                                                      |
+| `phase`                                                                                                                                                           | `source_reconstruction`, `candidate_analysis`, `intervention_preparation`, `attribution` |
+| `state`                                                                                                                                                           | `completed`, `partial`, `cancelled`                                                      |
+| `intervention_type`                                                                                                                                               | `baseline`, `remove`, `replace`, `add`                                                   |
+| `repetition`, `run_index`                                                                                                                                         | counts                                                                                   |
+| `planned_runs`, `attempted_runs`, `completed_runs`, `conclusive_runs`, `inconclusive_runs`, `infrastructure_errors`, `cancelled_runs`, `conditions`, `candidates` | counts                                                                                   |
+| `candidates_insufficient`, `comparable`, `diagnostic`                                                                                                             | booleans                                                                                 |
+| `evidence`                                                                                                                                                        | `simulated`, `live`, `mixed`                                                             |
+| `baseline_fidelity`, `matched_settings`                                                                                                                           | `passed`, `failed`, `not_evaluated`                                                      |
+| `verdict`                                                                                                                                                         | `PASS`, `FAIL`, `INCONCLUSIVE`                                                           |
+| `outcome_class`                                                                                                                                                   | the four outcome classes                                                                 |
+| `effect_pp`, `operational_effect_pp`                                                                                                                              | signed number from -100 to 100 (set only for a single-intervention investigation)        |
+| `assessment`                                                                                                                                                      | one of the fixed assessment labels                                                       |
+| `model_requests`, `input_tokens`, `output_tokens`, `duration_ms`                                                                                                  | counts                                                                                   |
+
+Never sent: memory or correction contents, source code, paths, prompts, patches, tool arguments, revision IDs, content hashes, the seed, verifier observations or credentials. The tests send a full investigation through the real SDK with an in-memory transport and search every transmitted item for canaries (memory text, correction text, file paths, patch text, revision IDs, the scenario name, the DSN key and an API key). The DSN appears in the envelope header, as the protocol requires to address Sentry, and is not part of the items.
+
+A successful flush still does not prove ingestion. No live investigation has been sent to Sentry.
+
 ## Cost fields
 
 `context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.

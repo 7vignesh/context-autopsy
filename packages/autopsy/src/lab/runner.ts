@@ -1,4 +1,5 @@
 import { traceExposure } from "@context-autopsy/context";
+import type { AssemblySnapshot } from "@context-autopsy/context";
 import { Workspace, runAgentTask } from "@context-autopsy/agent";
 import type { AgentExecutionResult, AgentModel, FixtureVerification } from "@context-autopsy/agent";
 import {
@@ -35,6 +36,11 @@ export interface RunScenarioOptions {
    * before any request is made.
    */
   readonly budgetCaps?: BudgetCaps;
+  /**
+   * Deliver this snapshot unchanged instead of retrieving. Used by replays. Ground-truth fault
+   * IDs are then neither tracked nor stored: a replay never sees them.
+   */
+  readonly fixedContext?: { readonly snapshot: AssemblySnapshot };
   readonly runId?: string;
   readonly conversationId?: string;
   readonly signal?: AbortSignal;
@@ -115,16 +121,24 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
       modelName: options.modelName,
       telemetry: options.telemetry,
       limits: budgets,
-      context: {
-        provider,
-        project: scenario.context.project,
-        ...(scenario.retrieval.query !== undefined ? { query: scenario.retrieval.query } : {}),
-        topK: scenario.retrieval.topK,
-        includeProjects: scenario.retrieval.includeProjects,
-        selection: JSON.parse(JSON.stringify(scenario.selection)) as Record<string, never>,
-      },
+      ...(options.fixedContext !== undefined
+        ? { fixedContext: options.fixedContext }
+        : {
+            context: {
+              provider,
+              project: scenario.context.project,
+              ...(scenario.retrieval.query !== undefined
+                ? { query: scenario.retrieval.query }
+                : {}),
+              topK: scenario.retrieval.topK,
+              includeProjects: scenario.retrieval.includeProjects,
+              selection: JSON.parse(JSON.stringify(scenario.selection)) as Record<string, never>,
+            },
+          }),
       provenance,
-      trackRevisionIds: scenario.groundTruth.faultyRevisionIds,
+      ...(options.fixedContext === undefined
+        ? { trackRevisionIds: scenario.groundTruth.faultyRevisionIds }
+        : {}),
       lab: { family: scenario.family, scenarioId: scenario.telemetryId },
       verify: verifyFiles,
       ...(options.runId !== undefined ? { runId: options.runId } : {}),
@@ -141,10 +155,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
         `run did not reach verification (${agent.failureClass ?? agent.stopReason})`,
       );
 
+    const replay = options.fixedContext !== undefined;
+    const faultIds = replay ? [] : scenario.groundTruth.faultyRevisionIds;
     const exposure =
       agent.exposure ??
       traceExposure({
-        revisionIds: scenario.groundTruth.faultyRevisionIds,
+        revisionIds: faultIds,
         retrieval: undefined,
         snapshot: undefined,
         requests: [],
@@ -164,12 +180,9 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
           startedAt,
           finishedAt: new Date().toISOString(),
           outcomeClass: agent.outcomeClass,
-          faultExposure:
-            scenario.groundTruth.faultyRevisionIds.length === 0
-              ? "none"
-              : (exposure.furthest ?? "none"),
+          faultExposure: faultIds.length === 0 ? "none" : (exposure.furthest ?? "none"),
           faultAttempted: exposure.attempted,
-          faultyRevisionIds: scenario.groundTruth.faultyRevisionIds,
+          faultyRevisionIds: faultIds,
           retrieval: {
             ...scenario.retrieval,
             project: scenario.context.project,

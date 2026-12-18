@@ -17,6 +17,7 @@ import type {
   RetrievalResult,
   RunFinish,
   RunRecord,
+  ToolExecutionRow,
 } from "@context-autopsy/context";
 
 export { quotaError, scriptedModel } from "./simulated-model.js";
@@ -29,6 +30,7 @@ export class InMemoryProvenanceStore implements ProvenanceStore {
   readonly snapshots: AssemblySnapshot[] = [];
   readonly requests: RequestRecord[] = [];
   readonly transitions: RequestTransition[] = [];
+  readonly toolExecutions: { runId: string; rows: readonly ToolExecutionRow[] }[] = [];
   /** Make a method throw, to test that provenance failures stop the run. */
   failOn: "startRun" | "prepareRequest" | "transitionRequest" | "recordSnapshot" | undefined;
 
@@ -56,6 +58,9 @@ export class InMemoryProvenanceStore implements ProvenanceStore {
   transitionRequest(transition: RequestTransition): void {
     this.maybeFail("transitionRequest");
     this.transitions.push(transition);
+  }
+  recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void {
+    this.toolExecutions.push({ runId, rows });
   }
   /** Final status of each request of a run, in request order. */
   statuses(runId: string): { index: number; status: string; attempted: boolean }[] {

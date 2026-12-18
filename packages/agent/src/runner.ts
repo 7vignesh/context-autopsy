@@ -215,6 +215,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
 
   let modelCalls = 0;
   let requestCounter = 0;
+  let lastRequestId: string | undefined;
   const perCallUsage: NormalizedUsage[] = [];
   // Slots are claimed in the order tool calls start, so indices are stable even when parallel
   // calls finish out of order.
@@ -276,6 +277,8 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
               : undefined;
           try {
             requestId = observer.prepared({ requestIndex, delivered });
+            // Tools of this step start after this response and before the next request is prepared.
+            lastRequestId = requestId;
           } catch (error) {
             throw new AgentError("provenance_error", "Could not record request provenance", {
               cause: error,
@@ -355,6 +358,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
         const started = performance.now();
         const index = ++nextIndex; // Claimed synchronously at start.
         const toolCallId = (callOptions as { toolCallId?: string }).toolCallId;
+        const toolRequestId = lastRequestId;
         let summary: ToolSummary = {};
         try {
           summary = summarize?.(input) ?? {};
@@ -365,6 +369,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           slots[index - 1] = {
             index,
             toolCallId,
+            requestId: toolRequestId,
             toolName: name,
             status,
             errorCode,
@@ -375,7 +380,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
         // No tool starts after cancellation, timeout, or token exhaustion, even if the model
         // asked for it in a response that was already received.
         if (signal.aborted) {
-          record("rejected", "cancelled");
+          record("cancelled", "cancelled");
           throw new ToolRejectedError("cancelled", "The run was cancelled");
         }
         if (tokenBudgetReached()) {
@@ -399,7 +404,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           return output;
         } catch (error) {
           if (error instanceof WorkspaceError) {
-            record("error", error.code);
+            record(error.code === "cancelled" ? "cancelled" : "error", error.code);
             throw error;
           }
           record("error", "unexpected");
@@ -463,6 +468,7 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
             slots[index - 1] = {
               index,
               toolCallId: part.toolCallId,
+              requestId: undefined,
               toolName: part.toolName,
               status: "rejected",
               errorCode: "invalid_arguments",
