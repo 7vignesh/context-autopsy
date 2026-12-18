@@ -27,6 +27,7 @@ export { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS } from "./demo.js";
 export {
   authenticationError,
   dynamicScriptedModel,
+  providerUnavailableError,
   quotaError,
   rateLimitError,
   scriptedModel,

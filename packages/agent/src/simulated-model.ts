@@ -135,3 +135,15 @@ export function rateLimitError(): APICallError {
     isRetryable: true,
   });
 }
+
+/** A simulated 503, which is a provider failure that does not stop an investigation. */
+export function providerUnavailableError(): APICallError {
+  return new APICallError({
+    message: "The service is temporarily unavailable",
+    url: "https://example.invalid/v1",
+    requestBodyValues: {},
+    statusCode: 503,
+    responseBody: '{"error":{"status":"UNAVAILABLE"}}',
+    isRetryable: true,
+  });
+}

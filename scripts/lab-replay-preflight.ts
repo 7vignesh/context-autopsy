@@ -144,6 +144,8 @@ export interface LiveChecks {
   readonly source: { readonly provider: string; readonly model: string; readonly mode: string };
   /** Differences between the source run and the replay settings. */
   readonly differences: readonly string[];
+  /** Configured limits that are stricter than the source run's. They are never ignored. */
+  readonly stricter?: readonly string[];
 }
 
 /**
@@ -180,7 +182,114 @@ export function liveIssues(checks: LiveChecks): string[] {
     issues.push(
       "the configured provider and model differ from the source run: replays would not be comparable",
     );
+  for (const s of checks.stricter ?? []) issues.push(s);
   for (const d of checks.differences)
     if (!issues.some((i) => i.includes(d))) issues.push(`not comparable: ${d}`);
   return issues;
+}
+
+/** The limits a live replay would use: the source run's, lowered (never raised) by the configuration. */
+export function liveBudgets(
+  source: Readonly<
+    Record<
+      "maxModelCalls" | "maxToolCalls" | "maxTotalTokens" | "maxOutputTokens" | "timeoutMs",
+      number
+    >
+  >,
+  configured: { readonly maxOutputTokens: number; readonly timeoutMs: number },
+): {
+  readonly budgets: typeof source;
+  readonly stricter: readonly string[];
+} {
+  const stricter: string[] = [];
+  if (configured.maxOutputTokens < source.maxOutputTokens)
+    stricter.push(
+      `the configured output token limit (${configured.maxOutputTokens}) is below the source run's (${source.maxOutputTokens}): the replays would not be comparable`,
+    );
+  if (configured.timeoutMs < source.timeoutMs)
+    stricter.push(
+      `the configured timeout (${configured.timeoutMs} ms) is below the source run's (${source.timeoutMs} ms): the replays would not be comparable`,
+    );
+  return {
+    budgets: {
+      ...source,
+      maxOutputTokens: Math.min(source.maxOutputTokens, configured.maxOutputTokens),
+      timeoutMs: Math.min(source.timeoutMs, configured.timeoutMs),
+    },
+    stricter,
+  };
+}
+
+const SAFE_ARGUMENT = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/**
+ * Quotes one argument so that PowerShell, bash and Git Bash read it back unchanged: as is when it
+ * is plainly safe, otherwise in single quotes. A value with a single quote or a control character
+ * cannot be quoted for all of them, so it is refused instead of being guessed at.
+ */
+export function shellQuote(value: string): string {
+  if (SAFE_ARGUMENT.test(value)) return value;
+  // eslint-disable-next-line no-control-regex
+  if (value === "" || value.includes("'") || /[\u0000-\u001f]/.test(value))
+    throw new Error("This value cannot be quoted safely for every shell");
+  return `'${value}'`;
+}
+
+/** Windows paths use forward slashes in the printed command: every shell and Node accept them. */
+export function portablePath(path: string, platform: string = process.platform): string {
+  return platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
+export interface LiveCommandParts {
+  readonly run: string;
+  readonly db: string | undefined;
+  readonly outDb: string | undefined;
+  readonly intervention: InterventionKind;
+  readonly candidates: readonly string[];
+  readonly replacementFile: string | undefined;
+  readonly addFile: string | undefined;
+  readonly itemId: string | undefined;
+  readonly repetitions: number;
+  readonly seed: string;
+  readonly maxTotalRequests: number;
+}
+
+/**
+ * The command that repeats a dry run live. It carries every setting that shaped the plan, so
+ * parsing it gives back the same plan. Returns undefined, with the reason, if a value cannot be
+ * quoted safely.
+ */
+export function buildLiveCommand(
+  parts: LiveCommandParts,
+  platform: string = process.platform,
+): { command: string } | { problem: string } {
+  const flags: [string, string | undefined][] = [
+    ["--db", parts.db === undefined ? undefined : portablePath(parts.db, platform)],
+    ["--run", parts.run],
+    ["--intervention", parts.intervention],
+    ...parts.candidates.map((c): [string, string] => ["--candidate", c]),
+    [
+      "--replacement-file",
+      parts.replacementFile === undefined
+        ? undefined
+        : portablePath(parts.replacementFile, platform),
+    ],
+    ["--add-file", parts.addFile === undefined ? undefined : portablePath(parts.addFile, platform)],
+    ["--item-id", parts.itemId],
+    ["--repetitions", String(parts.repetitions)],
+    ["--seed", parts.seed],
+    ["--max-total-requests", String(parts.maxTotalRequests)],
+    ["--out-db", parts.outDb === undefined ? undefined : portablePath(parts.outDb, platform)],
+  ];
+  try {
+    const text = flags
+      .flatMap(([flag, value]) => (value === undefined ? [] : [`${flag} ${shellQuote(value)}`]))
+      .join(" ");
+    return { command: `pnpm lab:replay ${text} ${CONFIRM_FLAG}` };
+  } catch {
+    return {
+      problem:
+        "A path or value contains a character that cannot be quoted safely for every shell. Write the command by hand with the same options.",
+    };
+  }
 }
