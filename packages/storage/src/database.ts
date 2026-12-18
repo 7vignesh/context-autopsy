@@ -11,6 +11,8 @@ export class StorageError extends Error {
     readonly code:
       | "migration_failed"
       | "database_newer"
+      | "database_older"
+      | "read_only"
       | "migration_tampered"
       | "closed"
       | "invalid_path"
@@ -48,6 +50,7 @@ export interface OpenOptions {
 export class Db {
   private closed = false;
   private depth = 0;
+  private readOnlyMode = false;
 
   private constructor(
     private readonly raw: DatabaseSync,
@@ -74,6 +77,80 @@ export class Db {
       throw error;
     }
     return db;
+  }
+
+  /**
+   * Opens an existing database for reading only. It never creates the file, never migrates, never
+   * changes the journal mode and refuses every write. A database from a newer version of this
+   * software, or one whose applied migrations do not match, is rejected with a clear error. A
+   * database older than `minimumVersion` is rejected too, because it cannot be upgraded here.
+   */
+  static openReadOnly(path: string, minimumVersion = 1): Db {
+    if (!isAbsolute(path) || path.includes("\0"))
+      throw new StorageError("invalid_path", "Database path must be absolute");
+    const from = canonical(path);
+    if (!existsSync(from)) throw new StorageError("not_found", "The database does not exist");
+    // With no write-ahead log or journal on disk nothing is waiting to be applied, so the file is
+    // read as immutable and SQLite creates no side files next to it.
+    const quiet = !existsSync(`${from}-wal`) && !existsSync(`${from}-journal`);
+    let raw: DatabaseSync;
+    try {
+      raw = new DatabaseSync(quiet ? `${pathToFileURL(from).href}?immutable=1` : from, {
+        readOnly: true,
+        enableForeignKeyConstraints: true,
+        timeout: 5000,
+      });
+    } catch (error) {
+      throw new StorageError("constraint", "The database could not be opened for reading", {
+        cause: error,
+      });
+    }
+    const db = new Db(raw, from);
+    db.readOnlyMode = true;
+    try {
+      raw.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
+      db.checkApplied(minimumVersion);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    return db;
+  }
+
+  /** The highest migration applied to this database, or 0 when none is. */
+  schemaVersion(): number {
+    const row = this.get("SELECT MAX(version) AS v FROM schema_migrations");
+    return row === undefined || row["v"] === null ? 0 : Number(row["v"]);
+  }
+
+  private checkApplied(minimumVersion: number): void {
+    let applied: Row[];
+    try {
+      applied = this.all("SELECT version, checksum FROM schema_migrations ORDER BY version");
+    } catch (error) {
+      throw new StorageError("constraint", "This is not a Context Autopsy database", {
+        cause: error,
+      });
+    }
+    const known = new Map(MIGRATIONS.map((m) => [m.version, m]));
+    for (const row of applied) {
+      const migration = known.get(Number(row["version"]));
+      if (migration === undefined)
+        throw new StorageError(
+          "database_newer",
+          "The database was created by a newer version of this software",
+        );
+      if (checksum(migration) !== row["checksum"])
+        throw new StorageError(
+          "migration_tampered",
+          `Migration ${migration.version} does not match what was applied`,
+        );
+    }
+    if (this.schemaVersion() < minimumVersion)
+      throw new StorageError(
+        "database_older",
+        `The database schema is older than version ${minimumVersion} and cannot be read here`,
+      );
   }
 
   private migrate(migrations: readonly Migration[]): void {
@@ -126,6 +203,8 @@ export class Db {
 
   run(sql: string, params: readonly Param[] = []): { changes: number } {
     this.assertOpen();
+    if (this.readOnlyMode)
+      throw new StorageError("read_only", "The database is open for reading only");
     const result = this.raw.prepare(sql).run(...this.bind(params));
     return { changes: Number(result.changes) };
   }
@@ -154,6 +233,8 @@ export class Db {
    */
   transaction<T>(fn: () => T): T {
     this.assertOpen();
+    if (this.readOnlyMode)
+      throw new StorageError("read_only", "The database is open for reading only");
     const nested = this.depth > 0;
     const name = `sp_${this.depth}`;
     this.raw.exec(nested ? `SAVEPOINT ${name}` : "BEGIN IMMEDIATE");
