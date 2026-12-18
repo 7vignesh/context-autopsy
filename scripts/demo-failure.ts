@@ -43,7 +43,10 @@ for (const c of demo.cases) {
   console.log(
     `  Tools:               ${agent.toolHistory.map((t) => `${t.toolName}:${t.status}`).join(", ") || "none"}`,
   );
-  console.log(`  Agent said it was done: ${c.result.agentReportedDone}   (this is not evidence)`);
+  const report = c.result.agentReport;
+  console.log(
+    `  Agent report:        completed=${report.completed}, final response=${report.finalResponsePresent}, claimed success=${report.claimedSuccess}   (none of this is evidence)`,
+  );
   console.log(
     `  Fault exposure:      ${agent.exposure?.furthest ?? "none"}; attempted in a request: ${agent.exposure?.attempted ?? false}`,
   );

@@ -123,7 +123,16 @@ export function hasSimulatedBehavior(scenarioId: string): boolean {
 export function simulatedResponses(scenarioId: string, quality: Quality): ScriptedResponse[] {
   const behavior = BEHAVIORS[simulatedBehaviorId(scenarioId)];
   if (behavior === undefined) throw new Error(`No simulated behavior for ${scenarioId}`);
-  const code = quality === "good" ? behavior.good : behavior.bad;
+  return simulatedResponsesWithCode(scenarioId, quality === "good" ? behavior.good : behavior.bad);
+}
+
+/**
+ * The same scripted steps with other code, so tests can probe the verifier with near-miss and
+ * deliberately weak implementations. The code is inserted before the behavior's anchor line.
+ */
+export function simulatedResponsesWithCode(scenarioId: string, code: string): ScriptedResponse[] {
+  const behavior = BEHAVIORS[simulatedBehaviorId(scenarioId)];
+  if (behavior === undefined) throw new Error(`No simulated behavior for ${scenarioId}`);
   const usage = { input: 400, output: 60 };
   return [
     { toolCall: { name: "read_file", input: { path: behavior.file } }, usage },

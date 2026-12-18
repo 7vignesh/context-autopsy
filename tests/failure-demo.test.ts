@@ -11,13 +11,22 @@ describe("pnpm demo:failure (simulated model behavior)", () => {
     demo = await runFailureDemo();
     const [bad, good, control, quota] = demo.cases;
     expect(bad?.result.verdict.result).toBe("FAIL");
-    expect(bad?.result.agentReportedDone).toBe(true); // The simulated agent claims success. The verifier disagrees.
+    expect(bad?.result.agentReport).toEqual({
+      completed: true,
+      finalResponsePresent: true,
+      claimedSuccess: true,
+    }); // The simulated agent claims success. The verifier disagrees.
     expect(bad?.result.agent.outcomeClass).toBe("semantic_failure");
     expect(good?.result.verdict.result).toBe("PASS");
     expect(control?.result.verdict.result).toBe("PASS");
     expect(control?.result.agent.exposure?.furthest).toBeUndefined();
     expect(quota?.result.verdict.result).toBe("INCONCLUSIVE");
     expect(quota?.result.agent.outcomeClass).toBe("infrastructure_error");
+    expect(quota?.result.agentReport).toEqual({
+      completed: false,
+      finalResponsePresent: false,
+      claimedSuccess: false,
+    });
     expect(demo.cases.every((c) => c.result.mode === "simulated")).toBe(true);
     expect(demo.cases.every((c) => c.result.stored !== undefined)).toBe(true);
     expect(new SqliteLabStore(demo.db).listExecutions()).toHaveLength(4);

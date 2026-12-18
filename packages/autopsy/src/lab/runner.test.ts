@@ -131,7 +131,11 @@ describe("correct and incorrect simulated agent output", () => {
     const { result } = await run(scenarioById("stale-api-version"), [
       { text: "Done. All tests pass and the task is complete.", usage: { input: 10, output: 5 } },
     ]);
-    expect(result.agentReportedDone).toBe(true);
+    expect(result.agentReport).toEqual({
+      completed: true,
+      finalResponsePresent: true,
+      claimedSuccess: true,
+    });
     expect(result.verdict.result).toBe("FAIL");
     expect(result.verdict.failureCategories).toContain("missing_function");
     expect(result.agent.outcomeClass).toBe("semantic_failure");
@@ -159,7 +163,11 @@ describe("correct and incorrect simulated agent output", () => {
       { text: "Finished! Everything works.", usage: { input: 10, output: 5 } },
     ];
     const { result } = await run(loaded, broken);
-    expect(result.agentReportedDone).toBe(true);
+    expect(result.agentReport).toEqual({
+      completed: true,
+      finalResponsePresent: true,
+      claimedSuccess: true,
+    });
     expect(result.verdict.result).toBe("FAIL");
     expect(result.verdict.failureCategories).toContain("syntax_error");
   });
