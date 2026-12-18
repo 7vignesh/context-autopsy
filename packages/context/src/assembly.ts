@@ -41,7 +41,9 @@ export type ExclusionReason =
   | "below_min_score"
   | "item_too_large"
   | "max_items"
-  | "payload_budget";
+  | "payload_budget"
+  /** Left out by a context guard after selection. See the guard decisions of the run. */
+  | "guard";
 
 export interface IncludedEntry {
   /** 1-based position in the delivered context. */
