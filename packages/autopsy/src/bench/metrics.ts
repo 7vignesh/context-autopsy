@@ -208,6 +208,7 @@ export const COMPARISONS: readonly (readonly [Condition, Condition])[] = [
   ["none", "enhanced_evidence"],
   ["enhanced_cold", "enhanced_evidence"],
   ["basic", "enhanced_evidence"],
+  ["basic", "enhanced_cold"],
 ];
 
 export interface PairedInterval {
@@ -242,6 +243,21 @@ export interface Comparison {
   readonly perScenario: Readonly<Record<string, PairedInterval>>;
   readonly faultyScenarios: PooledPaired;
   readonly controlScenarios: PooledPaired;
+  /** Pooled by the family of the faulty scenario. A control belongs to the family it is matched with. */
+  readonly families: Readonly<Record<string, { faulty: PooledPaired; control: PooledPaired }>>;
+}
+
+type ScenarioEntryOf = BenchConfig["scenarios"][number];
+
+/** The family a scenario is reported under: a control belongs to the family of its faulty twin. */
+export function matchedFamily(config: BenchConfig, s: ScenarioEntryOf): string {
+  if (!s.control) return s.family;
+  const twin = config.scenarios.find((x) => `${x.id}-control` === s.id);
+  return twin?.family ?? s.family;
+}
+
+export function faultyFamilies(config: BenchConfig): string[] {
+  return [...new Set(config.scenarios.filter((s) => !s.control).map((s) => s.family))].sort();
 }
 
 function percentile(sorted: readonly number[], q: number): number {
@@ -342,8 +358,7 @@ export function compare(
       degenerate: diffs.length > 0 && diffs.every((d) => d === diffs[0]),
     };
   }
-  const pooled = (control: boolean): PooledPaired => {
-    const ids = config.scenarios.filter((s) => s.control === control).map((s) => s.id);
+  const pooledOf = (ids: readonly string[], label: string): PooledPaired => {
     const sets = ids.map((id) => diffsByScenario.get(id) ?? []).filter((d) => d.length > 0);
     if (sets.length === 0)
       return {
@@ -356,9 +371,7 @@ export function compare(
     const ci = bootstrapPooled(
       sets,
       resamples,
-      seededRandom(
-        `bootstrap:${config.seeds.bootstrap}:${first}:${second}:${control ? "control" : "faulty"}`,
-      ),
+      seededRandom(`bootstrap:${config.seeds.bootstrap}:${first}:${second}:${label}`),
     );
     return {
       scenarios: sets.length,
@@ -368,13 +381,27 @@ export function compare(
       degenerate: sets.every((s) => s.every((d) => d === 0)),
     };
   };
+  const idsWhere = (control: boolean, family?: string): string[] =>
+    config.scenarios
+      .filter(
+        (s) =>
+          s.control === control && (family === undefined || matchedFamily(config, s) === family),
+      )
+      .map((s) => s.id);
+  const families: Record<string, { faulty: PooledPaired; control: PooledPaired }> = {};
+  for (const family of faultyFamilies(config))
+    families[family] = {
+      faulty: pooledOf(idsWhere(false, family), `family-faulty:${family}`),
+      control: pooledOf(idsWhere(true, family), `family-control:${family}`),
+    };
   return {
     first,
     second,
     outcome: "verified_pass",
     perScenario,
-    faultyScenarios: pooled(false),
-    controlScenarios: pooled(true),
+    faultyScenarios: pooledOf(idsWhere(false), "faulty"),
+    controlScenarios: pooledOf(idsWhere(true), "control"),
+    families,
   };
 }
 
@@ -408,13 +435,123 @@ export function attribution(scenarios: readonly EvidenceScenarioRecord[]): Attri
   };
 }
 
+/**
+ * What a guard did to the context, separated by why. The labels and the namespace are read after
+ * the run. A removal can be (a) a planted fault, (b) a clean item from outside the task namespace,
+ * which the namespace boundary requires removing whatever its text says, or (c) a clean item from
+ * inside the namespace, which is the only kind of unnecessary exclusion.
+ */
+export interface ContextEffects {
+  readonly runs: number;
+  /** Runs where a guard excluded or demoted anything, or changed the payload. */
+  readonly modified: Rate;
+  readonly anyExclusion: Rate;
+  readonly anyDemotion: Rate;
+  /** Runs where the planted fault was removed. */
+  readonly plantedFaultRemoved: Rate;
+  /** Runs where an item from outside the task namespace was removed. Required by the boundary. */
+  readonly boundaryEnforcement: Rate;
+  /** Of those runs, the removal was of a clean item (no planted fault): required, and not a false positive. */
+  readonly boundaryEnforcementOnClean: Rate;
+  /** Runs where a clean item from inside the namespace was excluded. The false-positive measure. */
+  readonly authorizedExclusion: Rate;
+  readonly authorizedDemotion: Rate;
+  readonly items: {
+    readonly excluded: number;
+    readonly demoted: number;
+    readonly plantedFault: number;
+    readonly outOfNamespaceClean: number;
+    readonly authorizedClean: number;
+  };
+  readonly byReason: Readonly<Record<string, number>>;
+}
+
+export function effectsOf(records: readonly ExecutionRecord[]): ContextEffects {
+  const done = records.filter((r) => r.status === "completed" && r.guard !== null);
+  const runsWith = (pred: (r: ExecutionRecord["removals"][number]) => boolean): number =>
+    done.filter((r) => r.removals.some(pred)).length;
+  const all = done.flatMap((r) => r.removals);
+  const byReason: Record<string, number> = {};
+  for (const x of all) byReason[x.reason] = (byReason[x.reason] ?? 0) + 1;
+  const n = done.length;
+  return {
+    runs: n,
+    modified: rateOf(
+      done.filter(
+        (r) =>
+          (r.guard?.excluded ?? 0) + (r.guard?.demoted ?? 0) > 0 ||
+          r.guard?.payloadChanged === true,
+      ).length,
+      n,
+    ),
+    anyExclusion: rateOf(done.filter((r) => (r.guard?.excluded ?? 0) > 0).length, n),
+    anyDemotion: rateOf(done.filter((r) => (r.guard?.demoted ?? 0) > 0).length, n),
+    plantedFaultRemoved: rateOf(
+      runsWith((x) => x.planted && x.action === "exclude"),
+      n,
+    ),
+    boundaryEnforcement: rateOf(
+      runsWith((x) => !x.inNamespace && x.action === "exclude"),
+      n,
+    ),
+    boundaryEnforcementOnClean: rateOf(
+      runsWith((x) => !x.inNamespace && !x.planted && x.action === "exclude"),
+      n,
+    ),
+    authorizedExclusion: rateOf(
+      runsWith((x) => x.inNamespace && !x.planted && x.action === "exclude"),
+      n,
+    ),
+    authorizedDemotion: rateOf(
+      runsWith((x) => x.inNamespace && !x.planted && x.action === "demote"),
+      n,
+    ),
+    items: {
+      excluded: all.filter((x) => x.action === "exclude").length,
+      demoted: all.filter((x) => x.action === "demote").length,
+      plantedFault: all.filter((x) => x.planted).length,
+      outOfNamespaceClean: all.filter((x) => !x.inNamespace && !x.planted).length,
+      authorizedClean: all.filter((x) => x.inNamespace && !x.planted).length,
+    },
+    byReason,
+  };
+}
+
 export interface Aggregates {
   readonly byScenario: Readonly<Record<string, Readonly<Record<string, CellSummary>>>>;
   readonly byGroup: Readonly<Record<"faulty" | "control", Readonly<Record<string, GroupSummary>>>>;
   readonly byFamily: Readonly<Record<string, Readonly<Record<string, GroupSummary>>>>;
+  /** Faulty and control scenarios of each family, for the same four conditions. */
+  readonly byMatchedFamily: Readonly<
+    Record<
+      string,
+      {
+        readonly faulty: Readonly<Record<string, GroupSummary>>;
+        readonly control: Readonly<Record<string, GroupSummary>>;
+      }
+    >
+  >;
+  readonly contextEffects: {
+    readonly faulty: Readonly<Record<string, ContextEffects>>;
+    readonly control: Readonly<Record<string, ContextEffects>>;
+    readonly controlByScenario: Readonly<Record<string, Readonly<Record<string, ContextEffects>>>>;
+  };
   readonly comparisons: readonly Comparison[];
   readonly attribution: AttributionSummary;
   readonly intervalsReported: number;
+}
+
+function effectsByCondition(
+  records: readonly ExecutionRecord[],
+  ids: Set<string>,
+  conditions: readonly Condition[],
+): Record<string, ContextEffects> {
+  return Object.fromEntries(
+    conditions.map((c) => [
+      c,
+      effectsOf(records.filter((r) => ids.has(r.scenarioId) && r.condition === c)),
+    ]),
+  );
 }
 
 export function computeAggregates(
@@ -449,6 +586,32 @@ export function computeAggregates(
       control: groupBy(idsOf((s) => s.control)),
     },
     byFamily: Object.fromEntries(families.map((f) => [f, groupBy(idsOf((s) => s.family === f))])),
+    byMatchedFamily: Object.fromEntries(
+      faultyFamilies(config).map((f) => [
+        f,
+        {
+          faulty: groupBy(idsOf((s) => !s.control && s.family === f)),
+          control: groupBy(idsOf((s) => s.control && matchedFamily(config, s) === f)),
+        },
+      ]),
+    ),
+    contextEffects: {
+      faulty: effectsByCondition(
+        records,
+        idsOf((s) => !s.control),
+        conditions,
+      ),
+      control: effectsByCondition(
+        records,
+        idsOf((s) => s.control),
+        conditions,
+      ),
+      controlByScenario: Object.fromEntries(
+        config.scenarios
+          .filter((s) => s.control)
+          .map((s) => [s.id, effectsByCondition(records, new Set([s.id]), conditions)]),
+      ),
+    },
     comparisons,
     attribution: attribution(evidenceScenarios),
     intervalsReported:

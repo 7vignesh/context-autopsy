@@ -75,6 +75,20 @@ export interface ExecutionRecord {
   readonly endToEndMs: number;
   readonly guard: GuardRecord | null;
   readonly items: ItemCounts | null;
+  /**
+   * Every item a guard excluded or demoted, with the reason code it recorded and two facts read
+   * after the run: whether it was the planted fault, and whether it belongs to the task namespace.
+   */
+  readonly removals: readonly RemovalRecord[];
+}
+
+export interface RemovalRecord {
+  readonly revisionId: string;
+  readonly action: "exclude" | "demote";
+  readonly reason: string;
+  readonly rule: string;
+  readonly planted: boolean;
+  readonly inNamespace: boolean;
 }
 
 export interface ExecutionOptions {
@@ -179,6 +193,23 @@ export async function executeEvaluation(options: ExecutionOptions): Promise<Exec
           const faultyIn = decisions.filter((d) => isFaulty(d.revisionId));
           const cleanIn = decisions.filter((d) => !isFaulty(d.revisionId));
           const delivered = (d: { action: string }): boolean => d.action !== "exclude";
+          const namespaceOf = new Map(
+            scenario.scenario.context.items.map((i) => [i.itemId, i.project]),
+          );
+          const removals: RemovalRecord[] = decisions.flatMap((d) =>
+            d.action === "exclude" || d.action === "demote"
+              ? [
+                  {
+                    revisionId: d.revisionId,
+                    action: d.action,
+                    reason: d.reasonCode,
+                    rule: d.rule,
+                    planted: isFaulty(d.revisionId),
+                    inNamespace: namespaceOf.get(d.itemId) === scenario.scenario.context.project,
+                  },
+                ]
+              : [],
+          );
           record = {
             index,
             block: block.index,
@@ -229,6 +260,7 @@ export async function executeEvaluation(options: ExecutionOptions): Promise<Exec
                     cleanInBaseline: cleanIn.length,
                     cleanDelivered: cleanIn.filter(delivered).length,
                   },
+            removals,
           };
         } catch (error) {
           // An attempt that fails is kept, with its class, and counted as not completed.
@@ -250,6 +282,7 @@ export async function executeEvaluation(options: ExecutionOptions): Promise<Exec
             endToEndMs: performance.now() - began,
             guard: null,
             items: null,
+            removals: [],
           };
         }
         records.push(record);

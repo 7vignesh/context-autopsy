@@ -3,7 +3,16 @@ import { REPO_ROOT } from "../lab/test-support.js";
 import { buildOfflineConfig } from "./config.js";
 import type { BenchConfig, Condition } from "./config.js";
 import type { ExecutionRecord } from "./execute.js";
-import { attribution, compare, computeAggregates, rateOf, spreadOf, summarize } from "./metrics.js";
+import {
+  attribution,
+  compare,
+  computeAggregates,
+  effectsOf,
+  matchedFamily,
+  rateOf,
+  spreadOf,
+  summarize,
+} from "./metrics.js";
 
 export function record(patch: Partial<ExecutionRecord> = {}): ExecutionRecord {
   return {
@@ -44,6 +53,7 @@ export function record(patch: Partial<ExecutionRecord> = {}): ExecutionRecord {
       cleanInBaseline: 3,
       cleanDelivered: 3,
     },
+    removals: [],
     ...patch,
   };
 }
@@ -309,5 +319,70 @@ describe("aggregates and attribution", () => {
     expect(a.topOne).toMatchObject({ numerator: 1, denominator: 1 });
     expect(a.replaySupported).toMatchObject({ numerator: 1, denominator: 1 });
     expect(attribution([]).topOne.rate).toBeNull();
+  });
+});
+
+describe("what a guard did to the context, by reason", () => {
+  const removal = (patch: Partial<ExecutionRecord["removals"][number]> = {}) => ({
+    revisionId: "mem-x@1",
+    action: "exclude" as const,
+    reason: "unauthorized_project",
+    rule: "basic.unauthorized_project",
+    planted: false,
+    inNamespace: false,
+    ...patch,
+  });
+  const withRemovals = (removals: ExecutionRecord["removals"]) =>
+    record({
+      guard: {
+        ...record().guard!,
+        excluded: removals.filter((r) => r.action === "exclude").length,
+        demoted: removals.filter((r) => r.action === "demote").length,
+        payloadChanged: removals.length > 0,
+      },
+      removals,
+    });
+
+  it("keeps required namespace enforcement apart from an unnecessary exclusion", () => {
+    const e = effectsOf([
+      withRemovals([removal()]),
+      withRemovals([removal({ inNamespace: true, reason: "duplicate", rule: "basic.duplicate" })]),
+      withRemovals([]),
+    ]);
+    expect(e.runs).toBe(3);
+    expect(e.modified).toMatchObject({ numerator: 2, denominator: 3 });
+    expect(e.boundaryEnforcement).toMatchObject({ numerator: 1, denominator: 3 });
+    expect(e.boundaryEnforcementOnClean).toMatchObject({ numerator: 1, denominator: 3 });
+    expect(e.authorizedExclusion).toMatchObject({ numerator: 1, denominator: 3 });
+    expect(e.byReason).toEqual({ unauthorized_project: 1, duplicate: 1 });
+    expect(e.items).toMatchObject({ excluded: 2, outOfNamespaceClean: 1, authorizedClean: 1 });
+  });
+
+  it("does not count the planted fault, nor a demotion, as an unnecessary exclusion", () => {
+    const e = effectsOf([
+      withRemovals([removal({ planted: true })]),
+      withRemovals([removal({ inNamespace: true, action: "demote", reason: "x", rule: "x" })]),
+    ]);
+    expect(e.plantedFaultRemoved.numerator).toBe(1);
+    expect(e.boundaryEnforcementOnClean.numerator).toBe(0);
+    expect(e.authorizedExclusion.numerator).toBe(0);
+    expect(e.authorizedDemotion.numerator).toBe(1);
+    expect(e.anyDemotion.numerator).toBe(1);
+  });
+
+  it("has no rates for no runs", () => {
+    expect(effectsOf([]).modified.rate).toBeNull();
+  });
+
+  it("groups a control with the family of its faulty twin", () => {
+    const control = smoke.scenarios.find((s) => s.id === "cross-project-id-format-control")!;
+    expect(matchedFamily(smoke, control)).toBe("cross_project");
+    const a = computeAggregates(smoke, [record()], []);
+    expect(Object.keys(a.byMatchedFamily).sort()).toEqual(["contradictory", "cross_project"]);
+    expect(Object.keys(a.comparisons[0]!.families).sort()).toEqual([
+      "contradictory",
+      "cross_project",
+    ]);
+    expect(a.contextEffects.control["basic"]?.runs).toBe(0);
   });
 });

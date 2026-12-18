@@ -158,6 +158,28 @@ describe("the offline benchmark on a tiny configuration", () => {
     expect(a.privacy.envelopesChecked).toBeGreaterThan(0);
   });
 
+  it("records timing, the reason for every removal, and separates required enforcement from false positives", () => {
+    expect(a.timing.durationMs).toBeGreaterThan(0);
+    expect(a.timing.evidencePhaseMs + a.timing.evaluationPhaseMs).toBeLessThanOrEqual(
+      a.timing.durationMs + 5,
+    );
+    for (const e of a.executions)
+      for (const r of e.removals) {
+        expect(["exclude", "demote"]).toContain(r.action);
+        expect(r.reason).not.toBe("");
+      }
+    // The audit control has nothing from another namespace and nothing to remove.
+    const audit =
+      a.aggregates.contextEffects.controlByScenario["contradictory-audit-events-control"];
+    for (const c of tiny.conditions) {
+      expect(audit?.[c]?.authorizedExclusion.numerator).toBe(0);
+      expect(audit?.[c]?.boundaryEnforcement.numerator).toBe(0);
+    }
+    expect(a.aggregates.contextEffects.faulty["basic"]?.items.excluded).toBeGreaterThanOrEqual(0);
+    expect(a.aggregates.byMatchedFamily["contradictory"]?.control["none"]?.pooled.attempted).toBe(
+      2,
+    );
+  });
   it("verifies, and a tampered file does not", () => {
     expect(verifyResults(a)).toEqual([]);
     const clone = (): { -readonly [K in keyof BenchResults]: BenchResults[K] } =>

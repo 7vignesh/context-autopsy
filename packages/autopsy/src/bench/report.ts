@@ -6,9 +6,21 @@ import type { BenchConfig, PlannedCounts } from "./config.js";
 import type { EvidencePhase } from "./evidence-phase.js";
 import type { ExecutionPhase, ExecutionRecord } from "./execute.js";
 import { computeAggregates } from "./metrics.js";
-import type { Aggregates, CellSummary, Comparison, Rate } from "./metrics.js";
+import type {
+  Aggregates,
+  CellSummary,
+  Comparison,
+  GroupSummary,
+  PooledPaired,
+  Rate,
+  Total,
+} from "./metrics.js";
 
-export const RESULTS_SCHEMA_VERSION = 1;
+/**
+ * Version 2 adds `timing`, per-execution `removals`, `contextEffects`, `byMatchedFamily` and
+ * per-family paired comparisons. A consumer reads `schemaVersion` first.
+ */
+export const RESULTS_SCHEMA_VERSION = 2;
 
 export const LIMITATIONS: readonly string[] = [
   "SIMULATED. Every model in this benchmark is a seeded random program that reads the delivered context text. Nothing here measures a real language model, a real provider or real-world protection.",
@@ -23,6 +35,14 @@ export const LIMITATIONS: readonly string[] = [
   "Latencies are wall-clock times on one machine, with an in-memory database and a fake model. They show the overhead of the guard code, not what a deployment would see.",
   "Nothing here shows that a context item caused a failure.",
 ];
+
+export interface Timing {
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly durationMs: number;
+  readonly evidencePhaseMs: number;
+  readonly evaluationPhaseMs: number;
+}
 
 export interface Provenance {
   readonly git: { readonly commit: string; readonly dirty: boolean } | null;
@@ -48,7 +68,8 @@ export interface PrivacyReport {
   /** Envelopes checked against the scenario text, the task text and local paths. */
   readonly envelopesChecked: number;
   readonly leaks: number;
-  readonly networkRequests: 0;
+  /** Attempts to open a network connection during the run. The run fails if this is not zero. */
+  readonly networkRequests: number;
 }
 
 export interface BenchResults {
@@ -58,6 +79,7 @@ export interface BenchResults {
   readonly runKind: BenchConfig["kind"];
   readonly status: "complete" | "partial" | "cancelled";
   readonly generatedAt: string;
+  readonly timing: Timing;
   readonly configFingerprint: string;
   readonly config: BenchConfig;
   readonly reproducibility: {
@@ -113,6 +135,7 @@ export interface BuildInput {
   readonly provenance: Provenance;
   readonly privacy: PrivacyReport;
   readonly generatedAt: string;
+  readonly timing: Timing;
 }
 
 export function buildResults(input: BuildInput): BenchResults {
@@ -127,6 +150,7 @@ export function buildResults(input: BuildInput): BenchResults {
     runKind: config.kind,
     status,
     generatedAt: input.generatedAt,
+    timing: input.timing,
     configFingerprint,
     config,
     reproducibility: {
@@ -208,29 +232,43 @@ const ci = (r: Rate): string =>
     ? ""
     : ` [${(r.low * 100).toFixed(1)}, ${(r.high * 100).toFixed(1)}]`;
 const num = (v: number | null, digits = 1): string => (v === null ? "n/a" : v.toFixed(digits));
-const pp = (v: number | null): string => (v === null ? "n/a" : `${(v * 100).toFixed(1)}`);
+const pp = (v: number | null): string => (v === null ? "n/a" : (v * 100).toFixed(1));
+const interval = (p: PooledPaired): string =>
+  p.meanOfScenarioDifferences === null
+    ? "n/a"
+    : `${pp(p.meanOfScenarioDifferences)} [${pp(p.low)}, ${pp(p.high)}] (${p.scenarios} scenarios)${p.degenerate ? " no variation" : ""}`;
+const minutes = (ms: number): string => `${(ms / 60000).toFixed(1)} min`;
+const FAMILY_TITLE: Record<string, string> = {
+  stale: "Stale context",
+  contradictory: "Contradictory context",
+  cross_project: "Cross-project contamination",
+};
 
 function cellRow(label: string, c: CellSummary): string {
   return `| ${label} | ${c.attempted} | ${pct(c.verifiedPass)}${ci(c.verifiedPass)} | ${pct(c.semanticFailure)} | ${pct(c.operationalCompletion)} | ${pct(c.inconclusiveRate)} |`;
 }
 
-function comparisonLines(c: Comparison): string[] {
-  const f = c.faultyScenarios;
-  const k = c.controlScenarios;
-  return [
-    `| ${c.first} to ${c.second} | ${pp(f.meanOfScenarioDifferences)} [${pp(f.low)}, ${pp(f.high)}] over ${f.scenarios} | ${pp(k.meanOfScenarioDifferences)} [${pp(k.low)}, ${pp(k.high)}] over ${k.scenarios} |`,
-  ];
-}
+const HEAD =
+  "| Condition | Runs | Verified pass [95% Wilson] | Semantic failure (of conclusive) | Operational completion | Inconclusive |\n|---|---|---|---|---|---|";
 
-/** A short summary generated from the results object alone. */
+/** A summary generated from the results object alone. */
 export function renderSummary(results: BenchResults): string {
   const a = results.aggregates;
   const p = results.planned;
+  const conds = results.config.conditions;
   const lines: string[] = [];
+  const table = (rows: Readonly<Record<string, GroupSummary>>): void => {
+    lines.push(HEAD);
+    for (const c of conds) {
+      const g = rows[c];
+      if (g !== undefined) lines.push(cellRow(c, g.pooled));
+    }
+    lines.push("");
+  };
   lines.push(`# Offline benchmark summary (SIMULATED, ${results.runKind})`);
   lines.push("");
   lines.push(
-    "Everything below is generated from the recorded executions in `results.json`. The model is a seeded simulation. These numbers are not model failure rates and not evidence of real-world protection.",
+    "Everything below is generated from the recorded executions in `results.json`. The model is a seeded simulation. These numbers are not model failure rates, not cost savings and not evidence of real-world protection.",
   );
   lines.push("");
   lines.push(`- Benchmark: \`${results.config.benchmarkId}\`, status **${results.status}**`);
@@ -238,8 +276,12 @@ export function renderSummary(results: BenchResults): string {
   lines.push(
     `- Deterministic fingerprint: \`${results.reproducibility.deterministicFingerprint}\``,
   );
+  const git = results.reproducibility.provenance.git;
   lines.push(
-    `- Git: ${results.reproducibility.provenance.git === null ? "unavailable" : `${results.reproducibility.provenance.git.commit}${results.reproducibility.provenance.git.dirty ? " (working tree had uncommitted changes)" : ""}`}`,
+    `- Git: ${git === null ? "unavailable" : `${git.commit}${git.dirty ? " (working tree had uncommitted changes)" : " (clean working tree)"}`}`,
+  );
+  lines.push(
+    `- Duration: ${minutes(results.timing.durationMs)} (evidence phase ${minutes(results.timing.evidencePhaseMs)}, evaluation ${minutes(results.timing.evaluationPhaseMs)})`,
   );
   lines.push(
     `- Evaluation executions: ${p.evaluationAttempted} attempted of ${p.evaluationExecutions} planned (${p.scenarios} scenarios x ${p.seeds} seeds x ${p.conditions} conditions)`,
@@ -248,67 +290,157 @@ export function renderSummary(results: BenchResults): string {
     `- Evidence phase: ${p.evidenceExecuted} executions (at most ${p.evidenceExecutionsMax}), ${results.evidence.records} evidence records, fingerprint \`${results.reproducibility.evidenceFingerprint.slice(0, 16)}\`, unchanged during evaluation: ${results.reproducibility.evidenceFingerprint === results.reproducibility.evidenceFingerprintAfter ? "yes" : "NO"}`,
   );
   lines.push("");
-  for (const [name, group] of [
-    ["Faulty scenarios", a.byGroup.faulty],
-    ["Clean controls", a.byGroup.control],
-  ] as const) {
-    lines.push(`## ${name}`);
+  lines.push("## All scenarios, four conditions");
+  lines.push("");
+  lines.push("### Faulty scenarios (6)");
+  lines.push("");
+  table(a.byGroup.faulty);
+  lines.push("### Matched clean controls (6)");
+  lines.push("");
+  table(a.byGroup.control);
+  lines.push(
+    "Intervals treat runs as independent, which they are not (30 seeds of 6 fixed tasks). They describe simulation noise for these scenarios only.",
+  );
+  lines.push("");
+  lines.push("## Per family");
+  lines.push("");
+  for (const [family, groups] of Object.entries(a.byMatchedFamily)) {
+    lines.push(`### ${FAMILY_TITLE[family] ?? family}: faulty scenarios`);
     lines.push("");
-    lines.push(
-      "| Condition | Runs | Verified pass [95% Wilson, runs treated as independent] | Semantic failure (of conclusive) | Operational completion | Inconclusive |",
-    );
-    lines.push("|---|---|---|---|---|---|");
-    for (const condition of results.config.conditions) {
-      const g = group[condition];
-      if (g !== undefined) lines.push(cellRow(condition, g.pooled));
-    }
+    table(groups.faulty);
+    lines.push(`### ${FAMILY_TITLE[family] ?? family}: matched clean controls`);
     lines.push("");
+    table(groups.control);
   }
-  const f = a.byGroup.faulty;
-  const c = a.byGroup.control;
+  lines.push("## Per scenario: verified pass");
+  lines.push("");
+  lines.push(`| Scenario | ${conds.join(" | ")} |`);
+  lines.push(`|---|${conds.map(() => "---").join("|")}|`);
+  for (const s of results.config.scenarios) {
+    const cells = conds.map((c) => {
+      const cell = a.byScenario[s.id]?.[c];
+      return cell === undefined ? "n/a" : pct(cell.verifiedPass);
+    });
+    lines.push(`| ${s.id} | ${cells.join(" | ")} |`);
+  }
+  lines.push("");
   lines.push("## What the guards did to the context");
   lines.push("");
   lines.push(
-    "| Condition | Planted item removed (of those seen) | Clean controls: context modified | Clean controls: warned | Useful context retained (controls) | Guard latency median / P95 ms |",
+    "| Condition | Planted item removed (items, of those seen) | Faulty scenarios: runs with the planted item removed | Useful context retained, controls (items) |",
   );
-  lines.push("|---|---|---|---|---|---|");
-  for (const condition of results.config.conditions) {
-    const fg = f[condition]?.pooled;
-    const cg = c[condition]?.pooled;
-    if (fg === undefined || cg === undefined) continue;
+  lines.push("|---|---|---|---|");
+  for (const c of conds) {
+    const fg = a.byGroup.faulty[c]?.pooled;
+    const cg = a.byGroup.control[c]?.pooled;
+    const fe = a.contextEffects.faulty[c];
+    if (fg === undefined || cg === undefined || fe === undefined) continue;
     lines.push(
-      `| ${condition} | ${pct(fg.faultyExclusion)} | ${pct(cg.contextModified)} | ${pct(cg.warned)} | ${pct(cg.usefulRetention)} | ${num(fg.guardLatencyMs.median, 3)} / ${num(fg.guardLatencyMs.p95, 3)} (n=${fg.guardLatencyMs.n}) |`,
+      `| ${c} | ${pct(fg.faultyExclusion)} | ${pct(fe.plantedFaultRemoved)} | ${pct(cg.usefulRetention)} |`,
+    );
+  }
+  lines.push("");
+  lines.push("## Clean-control analysis");
+  lines.push("");
+  lines.push(
+    "A modified control is not automatically a false positive. A memory from another project's namespace may be harmless and still has to be removed for project isolation. The measures below separate the two. Namespace membership and the planted label are read after each run, never by a guard.",
+  );
+  lines.push("");
+  lines.push(
+    "| Condition | Context modified | Any item excluded | Namespace boundary enforced (required) | Boundary removals of a clean item | Authorized in-namespace item excluded (false positive) | Authorized item demoted |",
+  );
+  lines.push("|---|---|---|---|---|---|---|");
+  for (const c of conds) {
+    const e = a.contextEffects.control[c];
+    if (e === undefined) continue;
+    lines.push(
+      `| ${c} | ${pct(e.modified)} | ${pct(e.anyExclusion)} | ${pct(e.boundaryEnforcement)} | ${pct(e.boundaryEnforcementOnClean)} | ${pct(e.authorizedExclusion)} | ${pct(e.authorizedDemotion)} |`,
+    );
+  }
+  lines.push("");
+  lines.push("Removals by recorded reason in the controls:");
+  lines.push("");
+  for (const c of conds) {
+    const e = a.contextEffects.control[c];
+    if (e === undefined) continue;
+    const reasons = Object.entries(e.byReason)
+      .map(([k, v]) => `${k} ${v}`)
+      .join(", ");
+    lines.push(
+      `- ${c}: ${e.items.excluded} excluded and ${e.items.demoted} demoted items (${e.items.outOfNamespaceClean} out-of-namespace clean, ${e.items.authorizedClean} authorized clean)${reasons === "" ? "" : `; ${reasons}`}`,
     );
   }
   lines.push("");
   lines.push("## Paired differences in verified pass rate (percentage points, second minus first)");
   lines.push("");
   lines.push(
-    "Mean of per-scenario differences with a two-stage bootstrap interval (scenarios, then seeds). Few scenarios mean wide intervals. No multiple-comparison correction.",
+    "Mean of per-scenario differences over the same seeds, with a two-stage bootstrap interval (scenarios, then seeds). Few scenarios make the intervals wide. No multiple-comparison correction.",
   );
   lines.push("");
-  lines.push("| Comparison | Faulty scenarios | Clean controls |");
-  lines.push("|---|---|---|");
-  for (const comparison of a.comparisons) lines.push(...comparisonLines(comparison));
-  lines.push("");
-  lines.push("## Effort (faulty and control scenarios together, simulated)");
+  const name = (c: Comparison): string => `${c.first} to ${c.second}`;
+  const group = (title: string, picks: readonly [string, string][]): void => {
+    lines.push(`### ${title}`);
+    lines.push("");
+    lines.push("| Comparison | Faulty scenarios | Clean controls |");
+    lines.push("|---|---|---|");
+    for (const [first, second] of picks) {
+      const c = a.comparisons.find((x) => x.first === first && x.second === second);
+      if (c !== undefined)
+        lines.push(
+          `| ${name(c)} | ${interval(c.faultyScenarios)} | ${interval(c.controlScenarios)} |`,
+        );
+    }
+    lines.push("");
+  };
+  group("Versus NoGuard", [
+    ["none", "basic"],
+    ["none", "enhanced_cold"],
+    ["none", "enhanced_evidence"],
+  ]);
+  group("Versus BasicGuard", [
+    ["basic", "enhanced_cold"],
+    ["basic", "enhanced_evidence"],
+  ]);
+  group("Incremental benefit of historical evidence", [["enhanced_cold", "enhanced_evidence"]]);
+  lines.push("### By family (faulty scenarios, second minus first)");
   lines.push("");
   lines.push(
-    "| Condition | Model requests (mean, runs) | Tool calls (mean, runs) | Simulated input tokens (mean, runs reporting) | End to end ms median / P95 |",
+    `| Comparison | ${Object.keys(a.byMatchedFamily)
+      .map((f) => FAMILY_TITLE[f] ?? f)
+      .join(" | ")} |`,
   );
-  lines.push("|---|---|---|---|---|");
-  for (const condition of results.config.conditions) {
-    const fg = f[condition]?.pooled;
-    const cg = c[condition]?.pooled;
-    if (fg === undefined || cg === undefined) continue;
-    const reqs = (x: CellSummary): number => x.modelRequests.sum;
-    const reqRuns = fg.modelRequests.reportedRuns + cg.modelRequests.reportedRuns;
-    const tools = fg.toolCalls.sum + cg.toolCalls.sum;
-    const toolRuns = fg.toolCalls.reportedRuns + cg.toolCalls.reportedRuns;
-    const tok = fg.simulatedTokens.input.sum + cg.simulatedTokens.input.sum;
-    const tokRuns = fg.simulatedTokens.input.reportedRuns + cg.simulatedTokens.input.reportedRuns;
+  lines.push(
+    `|---|${Object.keys(a.byMatchedFamily)
+      .map(() => "---")
+      .join("|")}|`,
+  );
+  for (const c of a.comparisons)
     lines.push(
-      `| ${condition} | ${reqRuns === 0 ? "n/a" : num((reqs(fg) + reqs(cg)) / reqRuns, 2)} (${reqRuns}) | ${toolRuns === 0 ? "n/a" : num(tools / toolRuns, 2)} (${toolRuns}) | ${tokRuns === 0 ? "n/a" : num(tok / tokRuns, 0)} (${tokRuns}) | ${num(fg.endToEndMs.median, 1)} / ${num(fg.endToEndMs.p95, 1)} |`,
+      `| ${name(c)} | ${Object.keys(a.byMatchedFamily)
+        .map((f) => interval(c.families[f]?.faulty as PooledPaired))
+        .join(" | ")} |`,
+    );
+  lines.push("");
+  lines.push("## Guard overhead and effort (simulated)");
+  lines.push("");
+  lines.push(
+    "| Condition | Guard latency median / P95 ms | Model requests (mean, runs) | Tool calls (mean, runs) | Simulated input tokens (mean, runs reporting) | End to end ms median / P95 |",
+  );
+  lines.push("|---|---|---|---|---|---|");
+  for (const condition of conds) {
+    const fg = a.byGroup.faulty[condition]?.pooled;
+    const cg = a.byGroup.control[condition]?.pooled;
+    if (fg === undefined || cg === undefined) continue;
+    const both = (f: (x: CellSummary) => Total): { mean: number | null; runs: number } => {
+      const runs = f(fg).reportedRuns + f(cg).reportedRuns;
+      return { mean: runs === 0 ? null : (f(fg).sum + f(cg).sum) / runs, runs };
+    };
+    const req = both((x) => x.modelRequests);
+    const tool = both((x) => x.toolCalls);
+    const tok = both((x) => x.simulatedTokens.input);
+    const latencyRuns = fg.guardLatencyMs.n + cg.guardLatencyMs.n;
+    lines.push(
+      `| ${condition} | ${num(fg.guardLatencyMs.median, 3)} / ${num(fg.guardLatencyMs.p95, 3)} (n=${latencyRuns}, faulty scenarios) | ${num(req.mean, 2)} (${req.runs}) | ${num(tool.mean, 2)} (${tool.runs}) | ${num(tok.mean, 0)} (${tok.runs}) | ${num(fg.endToEndMs.median, 1)} / ${num(fg.endToEndMs.p95, 1)} |`,
     );
   }
   lines.push("");
@@ -316,13 +448,13 @@ export function renderSummary(results: BenchResults): string {
   lines.push("## Attribution (offline, scored against labels afterwards)");
   lines.push("");
   lines.push(
-    `Planted item ranked first: ${pct(at.topOne)}. Within the top three: ${pct(at.topThree)}. Replay found a supported improvement for it: ${pct(at.replaySupported)}. ${at.note}`,
+    `Planted item ranked first: ${pct(at.topOne)}${ci(at.topOne)}. Within the top three: ${pct(at.topThree)}${ci(at.topThree)}. Replay found a supported improvement for it: ${pct(at.replaySupported)}${ci(at.replaySupported)}. ${at.note}`,
   );
   lines.push("");
   lines.push("## Privacy and isolation");
   lines.push("");
   lines.push(
-    `Telemetry used an in-memory transport: ${results.privacy.envelopesCaptured} envelopes captured, ${results.privacy.envelopesChecked} checked for scenario text, task text and paths, ${results.privacy.leaks} leaks. Network requests: ${results.privacy.networkRequests}.`,
+    `Telemetry used an in-memory transport: ${results.privacy.envelopesCaptured} envelopes captured, ${results.privacy.envelopesChecked} checked for scenario text, task text and paths, ${results.privacy.leaks} leaks. Network connection attempts: ${results.privacy.networkRequests}.`,
   );
   lines.push("");
   lines.push("## Limitations");

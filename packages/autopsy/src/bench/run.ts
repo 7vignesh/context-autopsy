@@ -1,4 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { performance } from "node:perf_hooks";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCaptureTransport, getTelemetry, initTelemetry } from "@context-autopsy/telemetry";
@@ -81,6 +83,32 @@ function scan(envelopes: readonly unknown[], strings: readonly string[]): number
   return leaks;
 }
 
+/**
+ * Makes any attempt to reach the network fail loudly and counts it. The benchmark is offline by
+ * construction (a fake model and an in-memory transport), and this checks it at run time.
+ */
+export function blockNetwork(): { count: () => number; restore: () => void } {
+  let attempts = 0;
+  const originalFetch = globalThis.fetch;
+  const proto = net.Socket.prototype;
+  const originalConnect = proto.connect;
+  globalThis.fetch = (() => {
+    attempts += 1;
+    return Promise.reject(new Error("The offline benchmark allows no network access"));
+  }) as typeof fetch;
+  proto.connect = function blocked(): never {
+    attempts += 1;
+    throw new Error("The offline benchmark allows no network access");
+  } as unknown as typeof originalConnect;
+  return {
+    count: () => attempts,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+      proto.connect = originalConnect;
+    },
+  };
+}
+
 export interface RunBenchmarkResult {
   readonly results: BenchResults;
   readonly problems: readonly string[];
@@ -89,6 +117,15 @@ export interface RunBenchmarkResult {
 export async function runBenchmark(options: RunBenchmarkOptions): Promise<RunBenchmarkResult> {
   const { config, root, telemetry, capture } = options;
   validateConfig(config);
+  // The state of the repository when the run starts is what the results describe.
+  const provenance: Provenance = options.provenance ?? {
+    git: await gitProvenance(root),
+    node: process.version,
+    platform: process.platform,
+  };
+  const startedAtDate = options.now?.() ?? new Date();
+  const began = performance.now();
+  const network = blockNetwork();
   const tempRoot = mkdtempSync(join(tmpdir(), "ca-bench-"));
   const strings = canaries(root, config, tempRoot);
   let checked = 0;
@@ -113,6 +150,7 @@ export async function runBenchmark(options: RunBenchmarkOptions): Promise<RunBen
       ...(options.onProgress !== undefined ? { onProgress: options.onProgress } : {}),
     });
     await sweep();
+    const evidenceDone = performance.now();
     options.afterEvidence?.(evidence);
     options.onProgress?.("Phase B: evaluation");
     let sinceSweep = 0;
@@ -146,13 +184,9 @@ export async function runBenchmark(options: RunBenchmarkOptions): Promise<RunBen
       envelopesCaptured: captured,
       envelopesChecked: checked,
       leaks,
-      networkRequests: 0,
+      networkRequests: network.count(),
     };
-    const provenance: Provenance = options.provenance ?? {
-      git: await gitProvenance(root),
-      node: process.version,
-      platform: process.platform,
-    };
+    const finished = performance.now();
     const results = buildResults({
       config,
       evidence,
@@ -160,9 +194,20 @@ export async function runBenchmark(options: RunBenchmarkOptions): Promise<RunBen
       provenance,
       privacy,
       generatedAt: (options.now?.() ?? new Date()).toISOString(),
+      timing: {
+        startedAt: startedAtDate.toISOString(),
+        finishedAt: new Date(startedAtDate.getTime() + (finished - began)).toISOString(),
+        durationMs: Math.round(finished - began),
+        evidencePhaseMs: Math.round(evidenceDone - began),
+        evaluationPhaseMs: Math.round(finished - evidenceDone),
+      },
     });
-    return { results, problems: verifyResults(results) };
+    const problems = verifyResults(results);
+    if (privacy.networkRequests !== 0)
+      problems.push(`The run attempted ${privacy.networkRequests} network connection(s).`);
+    return { results, problems };
   } finally {
+    network.restore();
     rmSync(tempRoot, { recursive: true, force: true });
   }
 }
