@@ -13,6 +13,8 @@ export class StorageError extends Error {
       | "migration_tampered"
       | "closed"
       | "invalid_path"
+      | "not_found"
+      | "invalid_transition"
       | "constraint",
     message: string,
     options?: { cause?: unknown },

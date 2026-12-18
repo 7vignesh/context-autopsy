@@ -9,3 +9,19 @@ export { SqliteContextProvider } from "./provider.js";
 export type { SqliteProviderOptions } from "./provider.js";
 export { SqliteLabStore } from "./lab-store.js";
 export type { LabExecutionRecord, LabMode, StoredExecution, VerdictRecord } from "./lab-store.js";
+export { INVESTIGATION_SCHEMA_VERSION, SqliteInvestigationStore } from "./investigation-store.js";
+export type {
+  AbandonedInvestigation,
+  FinalInvestigationState,
+  FinishInvestigation,
+  NewCandidate,
+  NewCondition,
+  NewInvestigation,
+  NewRun,
+  RunUpdate,
+  StoredCheck,
+  StoredInvestigation,
+  StoredInvestigationState,
+  StoredRun,
+  StoredRunStatus,
+} from "./investigation-store.js";
