@@ -79,6 +79,8 @@ Acceptance:
 
 Depends on: P4.
 
+Status (in progress, branch eat/p5-counterfactual-replay): P5A is implemented: tool history, historical replay from recorded snapshots (ixedContext), interventions, candidate suspicion, seeded investigation runner and statistics, all tested offline. Not yet done: investigation storage (migration 4), Sentry investigation spans, pnpm demo:autopsy, the opt-in live replay command, and the final documentation pass.
+
 Acceptance:
 
 - Replay with remove, replace, and add interventions, N repeats, and a baseline with the same N.
