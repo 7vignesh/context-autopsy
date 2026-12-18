@@ -115,6 +115,49 @@ function timeOf(value: string | undefined): number | undefined {
   return Number.isNaN(t) ? undefined : t;
 }
 
+export interface ConflictPair {
+  readonly a: string;
+  readonly b: string;
+  /** Share of words the two items have in common, 0 to 1. */
+  readonly overlap: number;
+  readonly identifiersA: readonly string[];
+  readonly identifiersB: readonly string[];
+}
+
+/**
+ * Pairs of items on one topic that name different identifiers, so they may contradict each other.
+ * This is the one place the rule lives: the candidate ranking and the enhanced guard both use it.
+ * It reads only the delivered text. It cannot say which item of a pair is wrong.
+ */
+export function detectConflicts(
+  items: readonly { readonly revisionId: string; readonly content: string }[],
+): ConflictPair[] {
+  const words_ = items.map((i) => words(i.content));
+  const ids = items.map((i) => identifiers(i.content));
+  const pairs: ConflictPair[] = [];
+  for (let a = 0; a < items.length; a += 1) {
+    for (let b = a + 1; b < items.length; b += 1) {
+      const idsA = ids[a];
+      const idsB = ids[b];
+      const wordsA = words_[a];
+      const wordsB = words_[b];
+      const itemA = items[a];
+      const itemB = items[b];
+      if (!idsA || !idsB || !wordsA || !wordsB || !itemA || !itemB) continue;
+      if (idsA.size === 0 || idsB.size === 0 || sameSet(idsA, idsB)) continue;
+      const overlap = jaccard(wordsA, wordsB);
+      if (overlap < CONFLICT_MIN_OVERLAP) continue;
+      pairs.push({
+        a: itemA.revisionId,
+        b: itemB.revisionId,
+        overlap,
+        identifiersA: [...idsA].sort(),
+        identifiersB: [...idsB].sort(),
+      });
+    }
+  }
+  return pairs;
+}
 export interface SuspicionInput {
   /** The delivered items in order, as rebuilt from a verified snapshot. */
   readonly items: readonly ReconstructedItem[];
@@ -155,7 +198,6 @@ export function rankCandidates(input: SuspicionInput): SuspicionReport {
     signals.get(id)?.push(signal);
   };
 
-  const wordSets = items.map((i) => words(i.content));
   const idSets = items.map((i) => identifiers(i.content));
   const observedIds = new Set<string>();
   for (const text of input.failedObservations ?? []) {
@@ -224,38 +266,25 @@ export function rankCandidates(input: SuspicionInput): SuspicionReport {
   });
 
   // Two items about the same topic that name different identifiers may contradict each other.
-  for (let a = 0; a < items.length; a += 1) {
-    for (let b = a + 1; b < items.length; b += 1) {
-      const idsA = idSets[a];
-      const idsB = idSets[b];
-      const wordsA = wordSets[a];
-      const wordsB = wordSets[b];
-      const itemA = items[a];
-      const itemB = items[b];
-      if (!idsA || !idsB || !wordsA || !wordsB || !itemA || !itemB) continue;
-      if (idsA.size === 0 || idsB.size === 0 || sameSet(idsA, idsB)) continue;
-      const overlap = jaccard(wordsA, wordsB);
-      if (overlap < CONFLICT_MIN_OVERLAP) continue;
-      for (const [self, other, own, theirs] of [
-        [itemA, itemB, idsA, idsB],
-        [itemB, itemA, idsB, idsA],
-      ] as const) {
-        add(self.revisionId, {
-          kind: "conflicts_with",
-          weight: WEIGHTS.conflicts_with,
-          explanation:
-            "The item covers the same topic as another delivered item but names different identifiers.",
-          evidence: {
-            otherRevisionId: other.revisionId,
-            wordOverlap: Math.round(overlap * 100) / 100,
-            ownIdentifiers: [...own].sort().slice(0, 4).join(" "),
-            otherIdentifiers: [...theirs].sort().slice(0, 4).join(" "),
-          },
-        });
-      }
+  for (const pair of detectConflicts(items)) {
+    for (const [self, other, own, theirs] of [
+      [pair.a, pair.b, pair.identifiersA, pair.identifiersB],
+      [pair.b, pair.a, pair.identifiersB, pair.identifiersA],
+    ] as const) {
+      add(self, {
+        kind: "conflicts_with",
+        weight: WEIGHTS.conflicts_with,
+        explanation:
+          "The item covers the same topic as another delivered item but names different identifiers.",
+        evidence: {
+          otherRevisionId: other,
+          wordOverlap: Math.round(pair.overlap * 100) / 100,
+          ownIdentifiers: own.slice(0, 4).join(" "),
+          otherIdentifiers: theirs.slice(0, 4).join(" "),
+        },
+      });
     }
   }
-
   const chosen = new Set(input.selected ?? []);
   const all: Candidate[] = items.map((item, index) => {
     const own = signals.get(item.revisionId) ?? [];

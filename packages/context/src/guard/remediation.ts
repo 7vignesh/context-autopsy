@@ -202,7 +202,14 @@ function effectOf(evidence: readonly GuardEvidence[]): RemediationSuggestion["ob
  */
 export function suggestRemediation(
   decisions: readonly GuardDecision[],
-  extras: { readonly additions?: readonly GuardEvidence[] } = {},
+  extras: {
+    readonly additions?: readonly GuardEvidence[];
+    /** Items for which replay evidence exists but does not settle the question. */
+    readonly moreEvidence?: readonly {
+      readonly revisionIds: readonly string[];
+      readonly evidence: readonly GuardEvidence[];
+    }[];
+  } = {},
 ): RemediationSuggestion[] {
   const out: RemediationSuggestion[] = [];
   const pairs = new Set<string>();
@@ -254,6 +261,23 @@ export function suggestRemediation(
       suggestedAction:
         "If the added information is independently verified, publish it as a memory yourself.",
       requiresApproval: true,
+    });
+  }
+  for (const m of extras.moreEvidence ?? []) {
+    out.push({
+      type: "collect_more_evidence",
+      title: `More replay evidence is needed for: ${m.revisionIds.join(", ")}`,
+      explanation:
+        "Some replay evidence exists, but it is too small, too narrow or too mixed to act on, so the guard took no destructive action.",
+      revisionIds: m.revisionIds,
+      evidence: m.evidence,
+      observedEffect: effectOf(m.evidence),
+      limitations: [
+        "Small samples give wide intervals, and a single investigation can be wrong by chance.",
+      ],
+      suggestedAction:
+        "Repeat a replay investigation that removes each candidate in turn, with more fresh runs on every condition, on the same task and settings.",
+      requiresApproval: false,
     });
   }
   if (out.length === 0)

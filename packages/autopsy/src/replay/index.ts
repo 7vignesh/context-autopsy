@@ -49,9 +49,15 @@ export type {
   RunSample,
   RunVerdict,
 } from "./stats.js";
-export { MIN_SUSPICION_SCORE, metadataFromCorpus, rankCandidates } from "./suspicion.js";
+export {
+  MIN_SUSPICION_SCORE,
+  detectConflicts,
+  metadataFromCorpus,
+  rankCandidates,
+} from "./suspicion.js";
 export type {
   Candidate,
+  ConflictPair,
   ItemMetadata,
   Signal,
   SignalKind,
