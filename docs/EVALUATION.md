@@ -200,6 +200,14 @@ All tests are offline and deterministic. They check properties of the guards, no
 
 `pnpm demo:guards` runs the same task and context under NoGuard, BasicGuard and EnhancedGuard for eight situations: a superseded memory, an expired memory, cross-project contamination (the real laboratory scenario), a contradiction with no evidence, the same contradiction settled by repeated stored investigations, evidence that only supports replacement, insufficient evidence and a clean context. The replay history is produced by the real P5 pipeline in the demo's own database. The model is SIMULATED: a seeded random program swayed by the statements in its context. The few runs per cell show what happened in those runs. They are not rates, and they say nothing about how often a guard helps a real model. The demonstration also prints guard overhead measured on this machine. Those numbers are measurements of synthetic four-item contexts, not targets.
 
+### Independence of historical evidence
+
+"Repeated" means distinct independent experiments, not repeated records. EnhancedGuard counts each independent unit once per revision and intervention type. Results that share an investigation ID are one unit, however many conditions or records they contain. Simulated investigations that repeat one deterministic experiment (same source run and snapshot, fixture, task, seed, repetitions, budgets, target and intervention) share an experiment key and are one unit, even with different investigation IDs. If one unit's results disagree, the unit counts as `conflicting`, so duplication never adds strength and never hides a contradiction. Live investigations with the same seed are separate samples and are not merged by the key.
+
+### Demonstration seeds
+
+The default seed of `pnpm demo:guards` (1) is illustrative. It was chosen after exploratory runs of seeds 1 to 7, to show the mechanism. Other seeds give other outcomes: for seeds 3 and 7 the repeated-evidence scenario ends in `evidence_conflicting` and the guard keeps the item. Those outcomes are unchanged and the simulated model was not tuned. Demonstration seeds are never benchmark seeds, and no benchmark result may come from `demo:guards`.
+
 ### What remains for P7
 
 Accuracy of each guard against the hidden labels, over all scenario families with real models and repeated runs; false-positive rates on clean controls; the cost of a guard in context removed; and whether guarded runs verify more often than unguarded ones, with intervals. Until then this repository makes no claim about real-world protection.

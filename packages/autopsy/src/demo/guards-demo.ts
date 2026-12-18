@@ -193,6 +193,9 @@ export async function runGuardDemo(options: GuardDemoOptions): Promise<GuardDemo
     out(
       `Seed ${options.seed}. Guards are deterministic rules with no model call. Demo database: ${basename(dbPath)}`,
     );
+    out(
+      "Demonstration seed: the default (1) is illustrative. It was chosen after exploratory runs of seeds 1 to 7, and other seeds give other outcomes (3 and 7 give evidence_conflicting for the evidence scenario). It is not a benchmark seed and the benchmark never uses demonstration seeds.",
+    );
     rule(out, "=");
 
     // ---- Step 1: history, produced by the real pipeline. ----
