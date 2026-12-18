@@ -4,16 +4,16 @@ Status: design. P0 contains only empty package placeholders.
 
 ## Components
 
-| Path                 | Responsibility                                                                                                                               | Milestone |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `packages/telemetry` | Sentry initialization, span helpers, attribute redaction. The only package importing `@sentry/node`.                                         | P1        |
-| `packages/agent`     | Agent loop on the Vercel AI SDK, provider selection, restricted tool set. Only package calling models.                                       | P2        |
-| `packages/context`   | Context item and revision model, retrieval ranking, assembly, provenance interfaces. Pure, no I/O.                                           | P3        |
-| `packages/storage`   | SQLite (`node:sqlite`) schema, migrations, context repository, retrieval provider and provenance store. Only package touching the DB driver. | P3        |
-| `packages/verifier`  | Deterministic outcome checks against fixture ground truth. Pure functions, no I/O to models.                                                 | P4        |
-| `packages/autopsy`   | Suspicion detection, counterfactual replay orchestration, attribution statistics, guards.                                                    | P5, P6    |
-| `apps/web`           | Next.js and Tailwind dashboard for investigations.                                                                                           | P8        |
-| `benchmarks/`        | Scenario definitions, disposable fixtures, runner, committed results.                                                                        | P4, P7    |
+| Path                 | Responsibility                                                                                                                                          | Milestone  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `packages/telemetry` | Sentry initialization, span helpers, attribute redaction. The only package importing `@sentry/node`.                                                    | P1         |
+| `packages/agent`     | Agent loop on the Vercel AI SDK, provider selection, restricted tool set. Only package calling models.                                                  | P2         |
+| `packages/context`   | Context item and revision model, retrieval ranking, assembly, provenance interfaces. Pure, no I/O.                                                      | P3         |
+| `packages/storage`   | SQLite (`node:sqlite`) schema, migrations, context repository, retrieval provider and provenance store. Only package touching the DB driver.            | P3         |
+| `packages/verifier`  | Declarative, deterministic checks on final files using the TypeScript syntax tree. Never executes model output. Depends only on `typescript` and `zod`. | P4         |
+| `packages/autopsy`   | Failure laboratory (P4: scenarios, runner, preview). Later: suspicion detection, replay orchestration, attribution statistics, guards.                  | P4, P5, P6 |
+| `apps/web`           | Next.js and Tailwind dashboard for investigations.                                                                                                      | P8         |
+| `benchmarks/`        | Scenario definitions, disposable fixtures, runner, committed results.                                                                                   | P4, P7     |
 
 ## Package dependency boundaries
 
@@ -145,6 +145,54 @@ If a provenance write fails, the run fails with `provenance_error` and no furthe
 
 Counterfactual replay (P5) will take a recorded `AssemblySnapshot` as its baseline, rebuild the delivered context with `reconstructContext` (which re-checks hashes and works after the original memory changed or was deleted), and run the same task with the context changed. Replay is not deterministic because model output is not. A snapshot says what was sent, not what caused a result.
 
+## Failure laboratory (P4)
+
+`packages/autopsy/src/lab` runs one scenario end to end using the existing packages. It adds no second agent runtime.
+
+### Scenario format
+
+A scenario is a sealed JSON file in `benchmarks/scenarios/` (schema version 1), loadable on its own. Model-visible and hidden parts are separate sections:
+
+| Section                                                | Visible to the model | Contents                                                                                                                    |
+| ------------------------------------------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `fixture`                                              | yes (copied)         | Path of the synthetic repository and its content hash.                                                                      |
+| `task`                                                 | yes                  | Task instructions.                                                                                                          |
+| `context`                                              | via retrieval        | Project namespace, enabled synthetic corpora, and the seed items (content, source, timestamps).                             |
+| `retrieval`, `selection`, `budgets`                    | settings             | Query (default: the task), top K, included synthetic namespaces, selection config, hard budgets (at most 6 model requests). |
+| `groundTruth`                                          | **no**               | Faulty revision IDs, fault description, expected outcome and exposure, the verification spec.                               |
+| `control`                                              | no                   | Link between a faulty scenario and its matched clean control.                                                               |
+| `id`, `description`, `family`, `telemetryId`, `hashes` | no                   | Descriptive name, family, the opaque `scn_` ID used in Sentry, and the scenario and corpus hashes.                          |
+
+The runner passes only the visible parts to retrieval and the agent. Ground truth reaches the runtime only as a list of revision IDs whose exposure is tracked, and the verifier's spec.
+
+Integrity: loading checks the schema, the scenario hash, the corpus hash and the hash of the fixture directory, so an edited scenario or fixture is rejected. Item IDs, source references and tags may not contain role-revealing words. A clean control must name no faulty revision. A faulty scenario's fault must be in its corpus, in an enabled synthetic namespace.
+
+### Run flow
+
+1. Load and validate the scenario file.
+2. Seed the corpus into a private in-memory database (never into the results database).
+3. Read the original fixture files, then create a fresh disposable workspace per run (P2).
+4. Retrieve and assemble with the real P3 code and the scenario's recorded settings.
+5. Run the bounded agent runtime. Provenance is captured at the request boundary (P3).
+6. Verify the final workspace with the independent verifier, inside a `verification` span.
+7. Store the execution and verdict in one transaction, linked to the run record.
+8. Report: the run is correlated with Sentry through the trace ID and opaque IDs.
+9. Delete the workspace and the private corpus database.
+
+### Exposure ladder
+
+For each planted revision the run records how far it got, and nothing more:
+
+`not_retrieved` -> `retrieved_excluded` -> `selected` -> `attempted` (in a request whose provider call started) -> `response_received` (in a request that returned). Before any model is involved, `previewContext` runs the real retrieval and assembly and the tests require every planted item to be `selected` at its recorded rank. An attempted request does not prove the provider processed it. A response received does not prove the model used it. A verified failure after `response_received` does not prove the planted item caused it.
+
+### Outcome classes
+
+`verified_pass`, `semantic_failure` (the agent finished and the static verifier said FAIL), `incomplete_run` (budget, timeout, cancellation, output limit), `infrastructure_error` (provider quota or authentication, workspace, provenance, configuration, tool or unknown errors, or an inconclusive verifier). Only `semantic_failure` is a statement about the task result.
+
+### Storage (migration 2)
+
+`lab_executions` (scenario, telemetry ID, family, control link, scenario and fixture hashes, mode `simulated` or `live`, outcome class, fault exposure, faulty revision IDs, and the exact retrieval, selection and budget settings) and `verdicts` (verifier version, result, per-check details including expected and observed values, categories, counts, timing). Both are immutable, one execution per run, written atomically.
+
 ## Counterfactual replay flow
 
 1. Select a failed run (verifier verdict is incorrect) and its recorded assembly snapshot (see "How replay will use this").
@@ -159,22 +207,26 @@ Interactions between items are real. Single-item interventions can miss combined
 
 ## Independent verification
 
-A verdict comes from checks that do not rely on the agent's self-report or an LLM's opinion:
+Implemented in P4 as `packages/verifier`. A verdict comes from deterministic checks that do not rely on the agent's report or on a model's opinion. The agent's final message is recorded, never used as evidence.
 
-- exact or structured comparison of the answer against fixture ground truth,
-- inspection of fixture state after the run (files, records),
-- constraint checks (for example, the answer cites the current value, not the superseded one).
-
-An LLM judge may add information to a report. It cannot be the only basis for a pass or fail.
+- **Input:** a declarative spec (JSON, validated with strict schemas), the original files, and the final files of the disposable workspace. The spec is data. Nothing in it, and nothing the model wrote, is ever executed, imported or evaluated: files are only parsed.
+- **Checks:**
+  - `preserved`: every original file is unchanged except an allowed list, nothing is removed, and no unexpected file appears. This is the complete-workspace check.
+  - `file_changed`: a named file differs from the original.
+  - `parses`: files have no TypeScript syntax errors (syntactic only, no type checking).
+  - `ts_function`: an exported function (declaration or `const` arrow) exists, with the required parameter count, parameter name patterns, parameter and return types, plus body rules checked on the TypeScript syntax tree: `calls` (optionally with an exact first string argument, only when the call is part of a returned expression, and with an object-literal argument that supplies named properties from named identifiers), `not_calls`, `throws` (a `throw new Class("CODE")` whose code matches, optionally only when inside an `if`, conditional or `switch`, so an unconditional throw does not count), `no_new`, `references`, `requires_operator`, `no_literal_matching` and `has_literal_matching` (string, template and regular-expression literals), `no_arithmetic_with` (for example no `* 100`), `no_return_null` (sees through casts), and `returns_value`.
+  - `json_value`: a value at a path in a JSON file equals an expected value (structured configuration checks).
+    Because rules look at syntax nodes, a forbidden word in a comment or an unrelated function does not fail a check, and a required call that only appears in a comment or a string does not satisfy one.
+- **Verdict:** `PASS`, `FAIL` or `INCONCLUSIVE`, with the verifier version, every check's outcome, a failure category per failed check (`missing_function`, `wrong_signature`, `convention_violation`, `forbidden_pattern`, `missing_required_pattern`, `unrelated_change`, `syntax_error`, `missing_file`, `config_mismatch`, `no_change`), local-only expected and observed descriptions, and evidence references (file and line, never content). Any failed check makes the verdict `FAIL`. Otherwise a check that could not be evaluated makes it `INCONCLUSIVE`. Otherwise `PASS`.
+- **Not a semantic result:** a run that never produced a workspace to judge (budget, timeout, cancellation, provider error) gets a run-level `INCONCLUSIVE` verdict with a reason and no checks. Only a run that finished is verified.
+- **What a PASS means:** every scenario check is a **static convention check**. It shows that the final files have the expected shape: the function exists with the right signature, uses the project's error type and codes, calls the project's helper, avoids the planted convention. It is **not** proof of behavioral correctness. Code that parses, has the right shape and still computes the wrong thing can pass, and nothing is run to find out. The rules are deliberately stricter than "mentions the right word" (a throw must be conditional, a call must be returned, an audit event must carry the right fields from the parameters), and tests assert that trivially wrong implementations fail, but a determined adversary or an unlucky model can still satisfy the shape without the behavior. Specs are written by hand per task.
 
 ## Sentry instrumentation strategy
 
-- `@sentry/node` initialized from environment variables only. No DSN means Sentry is disabled and everything else still works.
-- P3 adds `context retrieval` and `context assembly` spans under the run span, and counts and opaque IDs (`asm_<uuid>`, `ret_<uuid>`) as attributes. See [SENTRY.md](SENTRY.md).
-- P2 adds the run attributes `files_changed`, `stop_reason`, and `token_budget_overshoot`, each with an exact-key rule in the allowlist.
-- Model and tool spans come from the Sentry Vercel AI integration (`@sentry/node` 11.x with `ai` 7.x). This repository adds one parent `agent run` span for run IDs and verified outcomes. Retrieval, verification, and replay spans arrive with their milestones.
-- Span attributes carry identifiers, hashes, counts, token usage, latency, model name, verdict, and condition names. They do not carry prompts, completions, memory text, source code, or file paths from user machines.
-- Redaction happens in `telemetry` through `beforeSend`, `beforeSendSpan`, `beforeSendLog`, and `beforeSendMetric` hooks. Attributes are filtered through an explicit allowlist of exact keys with value rules, errors are reduced to a failure classification, and logs carry fixed event codes only. The SDK's own data collection is also switched off explicitly. Details and limits: [SENTRY.md](SENTRY.md).
+- `@sentry/node` is initialized from environment variables only. No DSN means Sentry is disabled and everything else still works.
+- Model and tool spans come from the Sentry Vercel AI integration (`@sentry/node` 11.x with `ai` 7.x). This repository adds one parent `agent run` span for run IDs and verified outcomes.
+- P3 adds `context retrieval` and `context assembly` spans, and P4 adds a `verification` span, all under the run span. They carry counts, durations and opaque IDs only. See [SENTRY.md](SENTRY.md).
+- Attributes are filtered through an explicit allowlist of exact keys with value rules, errors are reduced to a failure classification, and logs carry fixed event codes only. The SDK's own data collection is also switched off explicitly.
 - Full content stays in local SQLite and is linked to Sentry traces by trace ID.
 - Opt-in content capture, if ever added, must be explicit and documented in SECURITY.md.
 

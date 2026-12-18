@@ -7,3 +7,5 @@ export { SqliteProvenanceStore } from "./provenance-store.js";
 export type { StoredRequest } from "./provenance-store.js";
 export { SqliteContextProvider } from "./provider.js";
 export type { SqliteProviderOptions } from "./provider.js";
+export { SqliteLabStore } from "./lab-store.js";
+export type { LabExecutionRecord, LabMode, StoredExecution, VerdictRecord } from "./lab-store.js";

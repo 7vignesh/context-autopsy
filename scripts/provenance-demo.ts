@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 /**
  * Offline plumbing demonstration for P3. It uses a mock model and seeded synthetic memories.
  * It shows retrieval, ranking, assembly, delivery, persisted provenance and reconstruction.
@@ -8,9 +10,8 @@ import type { AssemblySnapshot } from "@context-autopsy/context";
 import {
   DEMO_FIXTURE_DIR,
   DEMO_TASK_INSTRUCTIONS,
-  Workspace,
   runAgentTask,
-  verifyDemoResult,
+  scriptedModel,
 } from "@context-autopsy/agent";
 import type { AgentExecutionResult } from "@context-autopsy/agent";
 import {
@@ -21,9 +22,37 @@ import {
 } from "@context-autopsy/storage";
 import type { Telemetry } from "@context-autopsy/telemetry";
 import { initTelemetry } from "@context-autopsy/telemetry";
-import { scriptedModel } from "../packages/agent/src/test-helpers.js";
+import { verify } from "@context-autopsy/verifier";
+import type { VerificationSpec } from "@context-autopsy/verifier";
 
 export const DEMO_PROJECT = "notes-demo";
+
+/** Deterministic check for the demo task. It reads the final files and never runs them. */
+export const DEMO_SPEC: VerificationSpec = {
+  version: 1,
+  checks: [
+    {
+      id: "preserved",
+      type: "preserved",
+      allowedChanges: ["src/text.ts", "src/index.ts", "test/text.test.ts"],
+    },
+    { id: "parses", type: "parses", paths: ["src/text.ts"] },
+    {
+      id: "normalize-tag",
+      type: "ts_function",
+      file: "src/text.ts",
+      name: "normalizeTag",
+      paramCount: 1,
+      paramTypes: ["string"],
+      returnType: "string",
+      body: [
+        { kind: "calls", callees: ["trim"] },
+        { kind: "calls", callees: ["toLowerCase"] },
+        { kind: "throws", className: "ValidationError", codePattern: "^E_EMPTY_INPUT$" },
+      ],
+    },
+  ],
+};
 
 const SLUGIFY_SIGNATURE = "export function slugify(input: string): string {";
 const PATCH = {
@@ -123,6 +152,7 @@ export async function runProvenanceDemo(
     new Date("2026-01-02T00:00:00.000Z"),
   );
 
+  const originalFiles = readFixtureFiles();
   const model = scriptedModel([
     {
       toolCall: { name: "read_file", input: { path: "src/text.ts" } },
@@ -132,10 +162,6 @@ export async function runProvenanceDemo(
     { text: "Added normalizeTag.", usage: { input: 420, output: 10 } },
   ]);
 
-  const baseline = await Workspace.create(DEMO_FIXTURE_DIR);
-  const originalFiles = await baseline.snapshot();
-  await baseline.dispose();
-
   const result = await runAgentTask({
     task: { instructions: DEMO_TASK_INSTRUCTIONS, fixtureDir: DEMO_FIXTURE_DIR },
     model,
@@ -144,7 +170,13 @@ export async function runProvenanceDemo(
     telemetry,
     context: { provider, project: DEMO_PROJECT, topK: 5 },
     provenance: store,
-    verify: (files) => verifyDemoResult(originalFiles, files),
+    verify: (files) => {
+      const verdict = verify(DEMO_SPEC, originalFiles, files);
+      return {
+        passed: verdict.result === "PASS",
+        checks: Object.fromEntries(verdict.checks.map((c) => [c.id, c.outcome === "pass"])),
+      };
+    },
   });
   if (result.context === undefined) throw new Error("Demo run produced no context summary");
 
@@ -212,4 +244,17 @@ export async function runProvenanceDemo(
 function assembleContextForCompare(snapshot: AssemblySnapshot): string {
   reconstructContext(snapshot); // Throws if the snapshot is inconsistent.
   return snapshot.payload ?? "";
+}
+
+function readFixtureFiles(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (dir: string, prefix: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) walk(join(dir, entry.name), `${rel}/`);
+      else out[rel] = readFileSync(join(dir, entry.name), "utf8");
+    }
+  };
+  walk(DEMO_FIXTURE_DIR, "");
+  return out;
 }

@@ -78,6 +78,14 @@ Allowed attributes, each with an exact key and value rule: `context_autopsy.cont
 
 To find the local record for a trace, search the database for the trace ID (`agent_runs.trace_id`, `model_requests.trace_id`) or for the snapshot ID. A model request row is linked to the trace and the request index, not to a specific model span.
 
+## Laboratory attributes (P4)
+
+Laboratory runs add a `verification` span (op `context_autopsy.verification`) under the run span, and these run-span attributes, each with an exact key and value rule: `context_autopsy.lab.family` (`stale`, `contradictory`, `cross_project`, `clean_control`), `.scenario_id` (the opaque `scn_` identifier, never the descriptive scenario name), `.verification` (`PASS`, `FAIL`, `INCONCLUSIVE`), `.checks_passed`, `.checks_failed`, `.verification_ms`, `.failure_category` (one primary category such as `convention_violation`), `.outcome_class` (`verified_pass`, `semantic_failure`, `incomplete_run`, `infrastructure_error`), `.fault_exposure` (`none` through `response_received`), `.fault_attempted` (true if a planted revision was in a request whose provider call started) and `.verifier_version`.
+
+A verified semantic failure and an infrastructure error look different in Sentry. A semantic failure ends with `lab.outcome_class = semantic_failure`, a `verification` span with `FAIL`, and **no error event**: the agent ran correctly and the check failed. An infrastructure error (for example quota) ends with `lab.outcome_class = infrastructure_error`, no verification span, and one error event whose message is only `agent run failed: <class>`.
+
+The verdict is a static convention check result (see ARCHITECTURE.md), not a behavioral one. Not sent: expected values, observed values, check IDs, evidence (files and lines), source code, memory text, project names, scenario names or descriptions, paths, or any hash. Tests with ground-truth strings, source identifiers and memory text assert none appear in the outgoing items.
+
 ## Cost fields
 
 `context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.

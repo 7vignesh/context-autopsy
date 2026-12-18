@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { LanguageModel } from "ai";
 import type { Telemetry } from "@context-autopsy/telemetry";
-import { assembleContext } from "@context-autopsy/context";
+import { assembleContext, traceExposure } from "@context-autopsy/context";
+import type { Exposure } from "@context-autopsy/context";
+import { contextAttributes, labAttributes } from "@context-autopsy/telemetry";
+import type { LabLabels, LabOutcome, LabOutcomeClass } from "@context-autopsy/telemetry";
 import type {
   AssemblySnapshot,
   ContextProvider,
@@ -54,7 +57,17 @@ export interface AgentTask {
   readonly fixtureDir: string;
 }
 
+/** A summary of an independent verdict, for reporting and telemetry. Contains no expected values. */
+export interface VerificationDetail {
+  readonly result: "PASS" | "FAIL" | "INCONCLUSIVE";
+  readonly checksPassed: number;
+  readonly checksFailed: number;
+  readonly primaryCategory?: string;
+  readonly verifierVersion?: string;
+}
+
 export interface FixtureVerification {
+  readonly detail?: VerificationDetail;
   readonly passed: boolean;
   readonly checks: Readonly<Record<string, boolean>>;
 }
@@ -109,6 +122,13 @@ export interface AgentTaskOptions {
   readonly conversationId?: string;
   /** Cooperative cancellation. */
   readonly signal?: AbortSignal;
+  /**
+   * Revision IDs whose exposure is reported: how far each got (not retrieved, excluded, selected,
+   * attempted, response received). The agent is never told about them.
+   */
+  readonly trackRevisionIds?: readonly string[];
+  /** Labels for laboratory runs. Only opaque, allowlisted values reach Sentry. */
+  readonly lab?: LabLabels;
   /** Deterministic check of the final workspace contents, run before the workspace is deleted. */
   readonly verify?: (files: Readonly<Record<string, string>>) => FixtureVerification;
   /** Parent directory for temporary workspaces. Defaults to the OS temp directory. */
@@ -116,6 +136,13 @@ export interface AgentTaskOptions {
 }
 
 export interface AgentExecutionResult {
+  /** Present when `trackRevisionIds` was given. */
+  readonly exposure: Exposure | undefined;
+  /**
+   * `semantic_failure` means the agent finished and the independent check failed. It is kept
+   * apart from runs that did not finish and from provider or infrastructure errors.
+   */
+  readonly outcomeClass: LabOutcomeClass;
   readonly context: ContextRunSummary | undefined;
   readonly requests: readonly RequestSummary[];
   readonly runId: string;
@@ -180,7 +207,11 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
   let contextSummary: ContextRunSummary | undefined;
   let snapshot: AssemblySnapshot | undefined;
   let retrievalMs: number | undefined;
+  let retrievalResult: RetrievalResult | undefined;
+  let verificationMs: number | undefined;
   let runStarted = false;
+  let outcomeClass: LabOutcomeClass = "infrastructure_error";
+  let finalExposure: Exposure | undefined;
   const requestLog = new Map<
     string,
     { index: number; status: RequestSummary["status"]; attempted: boolean; inPrompt: boolean }
@@ -298,15 +329,17 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                       ? { includeProjects: ctx.includeProjects }
                       : {}),
                   }),
-                (r) => ({
-                  candidates: r.candidates.length,
-                  deduplicated: r.deduplicated.length,
-                  retrievalMs: r.durationMs,
-                  retrievalId: r.retrievalId,
-                }),
+                (r) =>
+                  contextAttributes({
+                    candidates: r.candidates.length,
+                    deduplicated: r.deduplicated.length,
+                    retrievalMs: r.durationMs,
+                    retrievalId: r.retrievalId,
+                  }),
               )
               .catch(wrapContext);
             retrievalMs = retrieval.durationMs;
+            retrievalResult = retrieval;
             record(() => options.provenance?.recordRetrieval(runId, retrieval));
             snapshot = await run
               .stage(
@@ -318,12 +351,13 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                     retrieval,
                     ...(ctx.selection !== undefined ? { config: ctx.selection } : {}),
                   }),
-                (s) => ({
-                  included: s.included.length,
-                  excluded: s.excluded.length,
-                  assemblyChars: s.payloadChars,
-                  snapshotId: s.snapshotId,
-                }),
+                (s) =>
+                  contextAttributes({
+                    included: s.included.length,
+                    excluded: s.excluded.length,
+                    assemblyChars: s.payloadChars,
+                    snapshotId: s.snapshotId,
+                  }),
               )
               .catch(wrapContext);
             const recorded = snapshot;
@@ -370,7 +404,30 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
           });
           filesChanged = workspace.changedFiles;
           if (options.verify !== undefined && runResult.stopReason === "completed") {
-            verification = options.verify(await workspace.snapshot());
+            const verifyFn = options.verify;
+            const files = await workspace.snapshot();
+            verification = await run.stage(
+              "verification",
+              () => {
+                const began = performance.now();
+                try {
+                  return verifyFn(files);
+                } finally {
+                  verificationMs = performance.now() - began;
+                }
+              },
+              (v) =>
+                labAttributes({
+                  ...(v.detail !== undefined
+                    ? {
+                        verification: v.detail.result,
+                        checksPassed: v.detail.checksPassed,
+                        checksFailed: v.detail.checksFailed,
+                      }
+                    : {}),
+                  ...(verificationMs !== undefined ? { verificationMs } : {}),
+                }),
+            );
           }
         } catch (error) {
           failure = toAgentError(error);
@@ -405,6 +462,23 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
         const failureClass: FailureClass | undefined =
           failure?.failureClass ?? (verificationFailed ? "verification_failed" : undefined);
 
+        const exposure =
+          options.trackRevisionIds === undefined
+            ? undefined
+            : traceExposure({
+                revisionIds: options.trackRevisionIds,
+                retrieval: retrievalResult,
+                snapshot,
+                requests: [...requestLog.values()].map((r) => ({
+                  deliveredRevisionIds: r.inPrompt
+                    ? (snapshot?.included.map((e) => e.revisionId) ?? [])
+                    : [],
+                  attempted: r.attempted,
+                  completed: r.status === "completed",
+                })),
+              });
+        outcomeClass = classifyOutcome(failure, verification);
+        finalExposure = exposure;
         const requests = [...requestLog.entries()];
         const withContext = requests.filter(([, r]) => r.inPrompt && r.attempted).length;
         if (contextSummary !== undefined)
@@ -440,6 +514,30 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                 },
               }
             : {}),
+          ...(options.lab !== undefined
+            ? {
+                lab: {
+                  ...options.lab,
+                  outcomeClass,
+                  faultExposure: exposure?.furthest ?? "none",
+                  faultAttempted: exposure?.attempted ?? false,
+                  ...(verification?.detail !== undefined
+                    ? {
+                        verification: verification.detail.result,
+                        checksPassed: verification.detail.checksPassed,
+                        checksFailed: verification.detail.checksFailed,
+                        ...(verification.detail.primaryCategory !== undefined
+                          ? { failureCategory: verification.detail.primaryCategory }
+                          : {}),
+                        ...(verification.detail.verifierVersion !== undefined
+                          ? { verifierVersion: verification.detail.verifierVersion }
+                          : {}),
+                      }
+                    : {}),
+                  ...(verificationMs !== undefined ? { verificationMs } : {}),
+                } satisfies LabOutcome,
+              }
+            : {}),
           status: failureClass === undefined ? "success" : "failure",
           ...(failureClass !== undefined ? { failureClass } : {}),
           verification:
@@ -470,6 +568,8 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
     failed?.failureClass ??
     (verification !== undefined && !verification.passed ? "verification_failed" : undefined);
   return {
+    exposure: finalExposure,
+    outcomeClass,
     context: contextSummary,
     requests: [...requestLog.entries()].map(([requestId, r]) => ({
       requestId,
@@ -497,4 +597,29 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
     latencyMs: Math.round(performance.now() - started),
     workspaceCleanedUp: cleaned,
   };
+}
+
+const INCOMPLETE_CLASSES: ReadonlySet<string> = new Set([
+  "request_budget_exceeded",
+  "token_budget_exceeded",
+  "tool_budget_exceeded",
+  "output_limit",
+  "incomplete",
+  "cancelled",
+  "timeout",
+]);
+
+/**
+ * Separates a verified semantic failure from a run that did not finish and from provider or
+ * infrastructure errors (quota, authentication, workspace, provenance, configuration, ...).
+ */
+export function classifyOutcome(
+  failure: AgentError | undefined,
+  verification: FixtureVerification | undefined,
+): LabOutcomeClass {
+  if (failure !== undefined)
+    return INCOMPLETE_CLASSES.has(failure.failureClass) ? "incomplete_run" : "infrastructure_error";
+  if (verification === undefined) return "infrastructure_error";
+  if (verification.detail?.result === "INCONCLUSIVE") return "infrastructure_error";
+  return verification.passed ? "verified_pass" : "semantic_failure";
 }

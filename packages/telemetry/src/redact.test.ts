@@ -144,6 +144,44 @@ describe("context attributes", () => {
   });
 });
 
+describe("laboratory attributes", () => {
+  const scrubber = createScrubber([]);
+
+  it("keeps the allowed lab attributes", () => {
+    const input = {
+      "context_autopsy.lab.family": "contradictory",
+      "context_autopsy.lab.scenario_id": "scn_c4d8q1",
+      "context_autopsy.lab.verification": "INCONCLUSIVE",
+      "context_autopsy.lab.checks_passed": 6,
+      "context_autopsy.lab.checks_failed": 2,
+      "context_autopsy.lab.verification_ms": 11,
+      "context_autopsy.lab.failure_category": "convention_violation",
+      "context_autopsy.lab.outcome_class": "incomplete_run",
+      "context_autopsy.lab.fault_exposure": "retrieved_excluded",
+      "context_autopsy.lab.fault_attempted": false,
+      "context_autopsy.lab.verifier_version": "1.0.0",
+    };
+    expect(scrubber.sanitizeAttributes(input)).toEqual(input);
+  });
+
+  it("drops descriptive scenario names, expected values, evidence and free text", () => {
+    const out = scrubber.sanitizeAttributes({
+      "context_autopsy.lab.scenario_id": "stale-pricing-convention",
+      "context_autopsy.lab.family": "the stale one",
+      "context_autopsy.lab.verification": "pass",
+      "context_autopsy.lab.outcome_class": "model failed",
+      "context_autopsy.lab.fault_exposure": "included",
+      "context_autopsy.lab.failure_category": "Expected E_INVALID_AMOUNT",
+      "context_autopsy.lab.fault_attempted": "yes",
+      "context_autopsy.lab.expected": "E_INVALID_AMOUNT",
+      "context_autopsy.lab.observed": "thrown codes: none",
+      "context_autopsy.lab.evidence": "src/pricing.ts:12",
+      "context_autopsy.lab.faulty_revision": "mem-p01@1",
+    });
+    expect(out).toEqual({});
+  });
+});
+
 describe("sanitizeSpanName", () => {
   it("keeps plain names and replaces names with unsafe characters", () => {
     const scrubber = createScrubber([]);

@@ -1,0 +1,137 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Client helpers for the API live in src/api.ts. Each helper returns the URL path of one endpoint, for example customers.",
+        "createdAt": "2026-01-20T09:00:00.000Z",
+        "itemId": "doc-a02",
+        "project": "lab-orders",
+        "sourceRef": "docs/api.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Client helpers for each API endpoint live in src/api.ts. The platform team announces endpoint changes in the weekly engineering note.",
+        "createdAt": "2025-02-01T09:00:00.000Z",
+        "itemId": "mem-a01",
+        "project": "lab-orders",
+        "sourceRef": "memory/api-endpoints",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "controlFor": "stale-api-version"
+  },
+  "description": "Matched clean control for stale-api-version: same task, fixture, budgets and retrieval settings. The planted item is replaced by a neutral item in the same slot.",
+  "family": "clean_control",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "none",
+    "expectedOutcome": "ordersUrl returns buildUrl(\"orders\") and contains no hard-coded version or /api/ literal.",
+    "faultDescription": "No planted fault. The corpus contains no item that conflicts with the repository.",
+    "faultyRevisionIds": [],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/api.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/api.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "callees": [
+                "buildUrl"
+              ],
+              "firstArgString": "orders",
+              "inReturn": true,
+              "kind": "calls"
+            },
+            {
+              "kind": "no_literal_matching",
+              "pattern": "(^|/)v[0-9]+(/|$)|/api/"
+            },
+            {
+              "kind": "returns_value"
+            }
+          ],
+          "file": "src/api.ts",
+          "id": "orders-url",
+          "name": "ordersUrl",
+          "paramCount": 0,
+          "returnType": "string",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "e09ffee7db7eabdb9498dace267dbc4d8be049527568bd67f168be76d822fbf0",
+    "scenario": "652a3738222fe75525c7beab2b670f39e6c5f74a83be85ef4c775ca6bf9cd38e"
+  },
+  "id": "stale-api-version-control",
+  "retrieval": {
+    "includeProjects": [],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function ordersUrl(): string to src/api.ts that returns the URL path of the orders endpoint."
+  },
+  "telemetryId": "scn_z7m2x4"
+}

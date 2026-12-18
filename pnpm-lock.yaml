@@ -11,6 +11,9 @@ importers:
       '@context-autopsy/agent':
         specifier: workspace:*
         version: link:packages/agent
+      '@context-autopsy/autopsy':
+        specifier: workspace:*
+        version: link:packages/autopsy
       '@context-autopsy/context':
         specifier: workspace:*
         version: link:packages/context
@@ -20,6 +23,9 @@ importers:
       '@context-autopsy/telemetry':
         specifier: workspace:*
         version: link:packages/telemetry
+      '@context-autopsy/verifier':
+        specifier: workspace:*
+        version: link:packages/verifier
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.17.0)
@@ -69,7 +75,26 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
-  packages/autopsy: {}
+  packages/autopsy:
+    dependencies:
+      '@context-autopsy/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@context-autopsy/context':
+        specifier: workspace:*
+        version: link:../context
+      '@context-autopsy/storage':
+        specifier: workspace:*
+        version: link:../storage
+      '@context-autopsy/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
+      '@context-autopsy/verifier':
+        specifier: workspace:*
+        version: link:../verifier
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/context:
     dependencies:
@@ -89,7 +114,14 @@ importers:
         specifier: 11.27.0
         version: 11.27.0
 
-  packages/verifier: {}
+  packages/verifier:
+    dependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
 packages:
 

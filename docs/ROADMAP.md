@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P3, in review.** P0, P1 and P2 are complete.
+Current milestone: **P4, in review.** P0 to P3 are complete.
 
 ## Dependency overview
 
@@ -68,9 +68,12 @@ Depends on: P3.
 
 Acceptance:
 
-- Scenario format and at least one scenario for stale, contradictory, and cross-project faults, plus clean controls, with ground truth.
-- Deterministic verifiers, tested with known-good and known-bad outputs.
-- Verdicts stored and attached to traces.
+- A validated, versioned, hash-sealed scenario format that loads independently, with ground truth kept apart from everything the model sees.
+- At least two task variants each for stale, contradictory and cross-project faults, with a matched clean control for each, and the planted item verified to be retrieved and selected before any model is involved.
+- An independent verifier (`packages/verifier`): deterministic static convention checks on the syntax tree (not proof of behavior), never executes model output, returns PASS, FAIL or INCONCLUSIVE with checks, categories and evidence references.
+- Semantic failures kept apart from budget, timeout, provider and infrastructure failures.
+- A scenario runner on the existing runtime, retrieval, assembly and provenance, storing executions and verdicts (migration 2) and correlated with Sentry through opaque IDs.
+- `pnpm demo:failure` (simulated models, labelled) and an explicit, capped live pilot command that is not run by tests.
 
 ## P5: Counterfactual replay and context attribution
 

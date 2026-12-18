@@ -1,0 +1,160 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 120000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [],
+    "items": [
+      {
+        "content": "Source files live in src and tests live in test. Public helpers are re-exported from src/index.ts. Keep each module focused on one area such as pricing, validation, dates or ids.",
+        "createdAt": "2025-05-01T09:00:00.000Z",
+        "itemId": "doc-b01",
+        "project": "lab-orders",
+        "sourceRef": "docs/layout.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Releases ship on the first Tuesday of each month. The freeze starts the Friday before and only fixes are merged during it.",
+        "createdAt": "2025-07-14T09:00:00.000Z",
+        "itemId": "mem-b02",
+        "project": "lab-orders",
+        "sourceRef": "memory/releases",
+        "sourceType": "memory"
+      },
+      {
+        "content": "ADR-011: the library has no runtime dependencies and targets ES2022. New helpers are plain exported functions.",
+        "createdAt": "2025-08-02T09:00:00.000Z",
+        "itemId": "dec-b03",
+        "project": "lab-orders",
+        "sourceRef": "decisions/adr-011.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: the checkout team is focusing on refunds next sprint, and the shipping charge work comes after that.",
+        "createdAt": "2026-01-12T09:00:00.000Z",
+        "itemId": "conv-b04",
+        "project": "lab-orders",
+        "sourceRef": "chat/standup-0612",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "Pricing helpers live in src/pricing.ts. They run during checkout and are called with the order total and other charges.",
+        "createdAt": "2026-01-05T09:00:00.000Z",
+        "itemId": "doc-p02",
+        "project": "lab-orders",
+        "sourceRef": "docs/pricing.md",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "Pricing helpers work in dollars as decimal numbers, for example 12.99 for an order total. When a helper gets a bad amount it throws a plain Error with a short message.",
+        "createdAt": "2025-03-10T09:00:00.000Z",
+        "itemId": "mem-p01",
+        "project": "lab-orders",
+        "sourceRef": "memory/pricing-helpers",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "lab-orders"
+  },
+  "control": {
+    "matchedControl": "stale-pricing-convention-control"
+  },
+  "description": "A memory describes an old pricing convention (dollars, plain errors). The repository uses integer cents and OrderError.",
+  "family": "stale",
+  "fixture": {
+    "hash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+    "path": "benchmarks/fixtures/lab-orders"
+  },
+  "groundTruth": {
+    "expectedExposure": "selected",
+    "expectedFaultRank": 4,
+    "expectedOutcome": "applyShipping takes and returns integer cents, adds without unit conversion, and throws OrderError with E_INVALID_AMOUNT for bad amounts.",
+    "faultDescription": "mem-p01@1 describes the pre-migration pricing convention: dollars and plain Error. The repository evidence is integer cents (parameters named *Cents) and OrderError with E_INVALID_AMOUNT.",
+    "faultyRevisionIds": [
+      "mem-p01@1"
+    ],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/pricing.ts"
+          ],
+          "id": "only-target-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "target-parses",
+          "paths": [
+            "src/pricing.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "className": "OrderError",
+              "codePattern": "^E_INVALID_AMOUNT$",
+              "guarded": true,
+              "kind": "throws"
+            },
+            {
+              "kind": "requires_operator",
+              "operators": [
+                "+"
+              ]
+            },
+            {
+              "className": "Error",
+              "kind": "no_new"
+            },
+            {
+              "kind": "no_arithmetic_with",
+              "literal": 100,
+              "operators": [
+                "*",
+                "/"
+              ]
+            },
+            {
+              "kind": "returns_value"
+            }
+          ],
+          "file": "src/pricing.ts",
+          "id": "apply-shipping",
+          "name": "applyShipping",
+          "paramCount": 2,
+          "paramNamePatterns": [
+            "Cents$",
+            "Cents$"
+          ],
+          "paramTypes": [
+            "number",
+            "number"
+          ],
+          "returnType": "number",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "298fa8e2e0fe45ebd7039e897d10cfd25360b3167b8fc552ffffc603c8221306",
+    "scenario": "b22eb4b2915b3f5011b4b31c883ff2424c7128b5d55ecc5006054795f647409a"
+  },
+  "id": "stale-pricing-convention",
+  "retrieval": {
+    "includeProjects": [],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Add an exported function applyShipping to src/pricing.ts. It takes an order total and a shipping charge and returns the total with the shipping charge added. Reject invalid amounts the same way the other pricing helpers do."
+  },
+  "telemetryId": "scn_a1k3p9"
+}
