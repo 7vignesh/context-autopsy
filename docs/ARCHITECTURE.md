@@ -264,6 +264,85 @@ One investigation is one Sentry trace: an `investigation` span with child spans 
 - `pnpm demo:autopsy`: offline, SIMULATED, its own database.
 - `pnpm lab:replay`: dry run by default. A live run needs `--confirm-live`, an explicit `--max-total-requests`, Gemini and Sentry configuration, a live source run and the same provider and model as the source.
 
+## Context guards (P6)
+
+A guard sits between context selection and delivery. It is deterministic, runs locally and makes no model call. It reads the delivered text, item metadata and stored replay results. It never reads a scenario, a planted-fault ID, an expected answer or a verification spec.
+
+```
+retrieval ─► assembly (selection, budgets) ─► GUARD ─► delivery to the model
+                      │                         │
+                      │                         ├─ decisions per delivered item (allow / warn / demote / exclude)
+                      │                         ├─ remediation advice (never applied)
+                      └─ unguarded snapshot ◄───┴─ guarded snapshot + guard record (SQLite)
+```
+
+### Where the code lives
+
+- `packages/context/src/guard`: the typed interface (`ContextGuard`, `GuardPolicy`, `GuardInput`, `GuardDecision`, `GuardEvidence`, `GuardResult`, `GuardSummary`, `RemediationSuggestion`), the versioned policy, `NoGuard`, `BasicGuard`, `applyGuard`, `runGuard` and the remediation engine. It depends on nothing else.
+- `packages/autopsy/src/guard`: `EnhancedGuard` and the loader that turns stored investigations into evidence records. It reuses the P5 conflict rule (`detectConflicts`), the P5 stored-report check (`verifyStoredReport`) and the P5 Wilson intervals.
+- `packages/agent`: `runAgentTask` takes a `guard` option and runs it after assembly. A guard needs retrieval and is rejected together with `fixedContext`, so a P5 replay still delivers exactly what was recorded.
+- `packages/storage`: migration 6 and `SqliteGuardStore`.
+
+### What a guard can and cannot do
+
+`applyGuard` only removes or reorders items that assembly already selected. It never adds an item and never pulls in one that a budget left out, so a removal is not backfilled. Items it does not touch keep their text and relative order. A demoted item moves to the end. The result can only be as large as the unguarded payload or smaller, so the payload and item limits hold. If nothing is excluded or moved, the guard returns the unguarded snapshot itself, so the payload is identical byte for byte. A guard that skips an item, or names one that was not delivered, is rejected and the run fails before any model request: the guard fails closed.
+
+### Modes
+
+| Mode                       | What it does                                                      |
+| -------------------------- | ----------------------------------------------------------------- |
+| `none` (NoGuard)           | Allows everything and records that it did. The baseline.          |
+| `basic` (BasicGuard)       | Metadata rules only.                                              |
+| `enhanced` (EnhancedGuard) | The basic rules plus contradiction detection and replay evidence. |
+
+### Decision matrix (policy `guard-policy@1`)
+
+| Situation                                                  | Basic   | Enhanced   | Default action                    | Override       |
+| ---------------------------------------------------------- | ------- | ---------- | --------------------------------- | -------------- |
+| Item marked superseded by its own metadata                 | yes     | yes        | exclude                           | allowed        |
+| Validity window ended                                      | yes     | yes        | exclude                           | allowed        |
+| Validity window not started                                | yes     | yes        | exclude                           | allowed        |
+| Exact duplicate content                                    | yes     | yes        | exclude (the later copy)          | allowed        |
+| Inconsistent metadata, or no retrieval record              | yes     | yes        | warn                              | allowed        |
+| Item from a namespace the task may not read                | yes     | yes        | exclude                           | **never**      |
+| Content does not match its recorded hash                   | yes     | yes        | exclude                           | **never**      |
+| Old item, with no other finding                            | no rule | no rule    | allow                             | not applicable |
+| Contradictory pair, nothing decisive                       | no      | both items | warn both                         | not applicable |
+| Repeated, agreeing, valid removal evidence against an item | no      | yes        | exclude (or demote, by policy)    | allowed        |
+| Removal evidence that made outcomes worse                  | no      | yes        | allow, mark `verified_beneficial` | not applicable |
+| Evidence that is conflicting, or too little                | no      | yes        | warn                              | not applicable |
+| Replacement evidence                                       | no      | yes        | warn only, never delete           | not applicable |
+| Addition evidence                                          | no      | yes        | advice only                       | not applicable |
+| Scope tag does not match the declared task scope           | no      | yes        | warn                              | not applicable |
+
+When several rules fire on one item the strictest action wins and every piece of evidence is recorded. Items that an earlier stage already excluded (retrieval removes duplicates, assembly applies supersession, validity, size and budget limits) are listed as upstream exclusions with the stage that did it. The guard does not claim them.
+
+### Evidence requirements for the enhanced guard
+
+A stored replay result counts only if all of these hold. Anything else is set aside and the reason is recorded on the decision:
+
+- the stored report can be rebuilt from its stored rows (`verifyStoredReport`);
+- the investigation finished, was comparable with its source, confirmed baseline fidelity and matched settings, and its source was an established failure (not diagnostic);
+- the kind of evidence equals the run's mode: simulated evidence never influences a live run, live evidence never stands in for a simulated one, and mixed evidence never counts;
+- it was measured in the same project, on the same task (unless the policy widens the scope to the project, in which case it can only warn), and on the same revision: the stored content hash of the removed or replaced item must equal the delivered revision's hash, so a changed revision does not inherit an old verdict;
+- each side has at least `minConclusivePerSide` conclusive runs (default 10);
+- the effect is judged with an interval corrected for the number of interventions the investigation compared with its baseline (Bonferroni on the Wilson-based interval). An item is evidence against only if the corrected interval excludes zero and the effect is at least `minEffectPp` (default 20);
+- at least `minSupportingInvestigations` (default 2) valid investigations agree and no more than `maxContradictingInvestigations` (default 0) disagree. One investigation can only produce a warning.
+
+Evidence is matched by intervention type. Removal evidence can exclude. Replacement evidence cannot. Addition evidence is advice.
+
+### Remediation
+
+`suggestRemediation` turns decisions into advice: review a suspicious memory, review a contradictory pair, correct an outdated memory, mark an obsolete revision as superseded, restrict a memory to its project, preserve a beneficial memory, add independently verified information, collect more replay evidence, or take no action. Each suggestion has an explanation, the revision IDs, evidence references, the observed effect with its interval where one exists, limitations, a suggested action and whether a person must approve it. It is advisory: the guard never edits, supersedes or deletes a memory, and no correction text is ever invented. The advice is stored with the guard execution, so a dashboard can show an investigation and its remediation without recomputing anything.
+
+### Persistence (migration 6)
+
+`guard_executions` (one row per guarded run, with the policy name and version, the SHA-256 of the exact configuration, the input and output snapshot IDs and payload hashes, counts, payload sizes, reduction, latency), `guard_decisions` (one row per delivered item and per upstream exclusion, with action, reason code, rule, stage, positions, override flags and evidence) and `guard_recommendations`. Rows are written in one transaction, are immutable and are never deleted. A run that was not guarded has no row, and none is invented for runs made before guards existed. `NoGuard` runs do have a row, so unguarded-by-policy and never-guarded are different things. Executions that saw the same unguarded payload can be compared decision by decision.
+
+### Trace shape
+
+The guard is a `context guard` span under the agent run, after `context retrieval` and `context assembly`. It has child spans `conflict analysis`, `historical evidence lookup`, `guard decision processing` and `remediation generation`. It adds no model or tool span. See [docs/SENTRY.md](SENTRY.md).
+
 ## Independent verification
 
 Implemented in P4 as `packages/verifier`. A verdict comes from deterministic checks that do not rely on the agent's report or on a model's opinion. The agent's final message is recorded, never used as evidence.

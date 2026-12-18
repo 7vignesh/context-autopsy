@@ -125,6 +125,36 @@ Never sent: memory or correction contents, source code, paths, prompts, patches,
 
 A successful flush still does not prove ingestion. No live investigation has been sent to Sentry.
 
+## Context guard traces (P6)
+
+A guarded run adds one `context guard` span under the agent run. It comes after retrieval and assembly and before the model calls.
+
+```
+agent run                                  context_autopsy.run
+├─ context retrieval                       context_autopsy.retrieval
+├─ context assembly                        context_autopsy.assembly
+├─ context guard                           context_autopsy.guard
+│   ├─ conflict analysis                   context_autopsy.guard_conflicts
+│   ├─ historical evidence lookup          context_autopsy.guard_evidence
+│   ├─ guard decision processing           context_autopsy.guard_decisions
+│   └─ remediation generation              context_autopsy.guard_remediation
+└─ model and tool spans (existing)
+```
+
+The basic guard opens the decision and remediation spans only. Guards add no model or tool span. Exact-key attributes on the guard span and the run span (anything else, or a value that fails its rule, is dropped):
+
+| Attribute (`context_autopsy.guard.`)                                               | Value                                  |
+| ---------------------------------------------------------------------------------- | -------------------------------------- |
+| `mode`                                                                             | `none`, `basic`, `enhanced`            |
+| `policy_version`                                                                   | a short label such as `guard-policy@1` |
+| `items_evaluated`, `allowed`, `warned`, `demoted`, `excluded`, `upstream_excluded` | counts                                 |
+| `conflicts`, `ambiguities`, `evidence_records`, `recommendations`                  | counts                                 |
+| `evidence_available`, `payload_changed`                                            | booleans                               |
+| `payload_reduction_pct`                                                            | number from 0 to 100                   |
+| `latency_ms`                                                                       | count                                  |
+
+Never sent: memory text, prompts, correction text, file contents or paths, revision IDs, investigation IDs, reason codes, evidence, recommendations, configuration hashes, credentials or free-text errors. The tests send a guarded run through the real SDK with an in-memory transport and search every transmitted item for canaries (memory text, revision IDs, investigation IDs, file paths, patch text, the scenario name, recommendation text, the DSN key and an API key).
+
 ## Cost fields
 
 `context_autopsy.cost.estimated_usd` appears only when a price table is supplied to the code, and is always paired with `context_autopsy.cost.kind = estimated`. There is no billed-cost field, because the application cannot observe billing.

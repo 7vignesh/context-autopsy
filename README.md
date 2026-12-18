@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P4 are merged. P5 (counterfactual replay and context attribution) is implemented and in review.** There are no guards and no dashboard yet. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
+**Milestones P0 to P5 are merged. P6 (context guards and remediation) is implemented and in review.** There is no dashboard yet and no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
@@ -15,6 +15,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
+- P6: context guards. `NoGuard`, `BasicGuard` and `EnhancedGuard` run after context assembly and before the model request. They only remove or reorder items already selected, never add or backfill, and a context with no change is byte-identical to the unguarded one. BasicGuard applies metadata rules (superseded, expired, not yet valid, unauthorized project, exact duplicate, invalid metadata). EnhancedGuard adds contradiction and ambiguity handling and uses stored P5 investigations as evidence, only when that evidence is intervention-specific, repeated, integrity-checked and corrected for multiple comparisons; suspicion alone never removes an item. Guards read no ground truth, make no model call and fail closed. A deterministic advisory remediation engine proposes operator actions without inventing text or changing anything. Guard decisions are stored (migration 6) and traced in Sentry with allowlisted attributes. `pnpm demo:guards` shows it offline with a **simulated** model. No guard has been evaluated against a real model, so there is no measured accuracy or benefit. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - P5: counterfactual replay and context attribution. A recorded run can be replayed from its stored, hash-checked context snapshot with one change at a time (remove, replace or add an item), against fresh baseline runs, on the existing runtime and independent verifier. Candidate suspicion uses transparent rules and never the hidden benchmark labels. Investigations run on a seeded schedule under per-run and investigation-wide request ceilings, are stored in SQLite (migrations 3 to 5) with immutable results and ownership leases, and produce a versioned attribution report: operational and semantic effects reported separately, with Wilson and Newcombe 95% intervals, sample sizes and stated limitations. Each investigation is one Sentry trace. `pnpm demo:autopsy` shows all of it offline with a **simulated** stochastic model. `pnpm lab:replay` is a dry run by default and needs explicit confirmation, a request ceiling and credentials for a live run; **no live replay has been run**. Nothing here proves that a context item caused a failure. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - P4: a failure laboratory. 12 hash-sealed scenarios (`benchmarks/scenarios`) over a synthetic repository: two stale-context, two contradictory-context and two cross-project tasks, each with a matched clean control. An independent verifier (`packages/verifier`) judges the final workspace with static convention checks on the TypeScript syntax tree. A PASS means the change has the expected shape, not that it is behaviorally correct. It never runs model output and does not trust the agent's own report. A runner (`packages/autopsy`) executes a scenario on the existing runtime, tracks how far the planted item got (not retrieved, excluded, selected, attempted, response received), stores the execution and verdict, and correlates them with Sentry using opaque IDs. `pnpm demo:failure` shows it with **simulated** models. `pnpm lab:pilot` is an explicit, capped live command. It has been run once by the maintainer on one scenario: the run used all six allowed requests and ended `INCOMPLETE` with an INCONCLUSIVE verdict, so no semantic result exists (see [docs/EVALUATION.md](docs/EVALUATION.md)). **This repository contains no failure rates.**
 - P3: a local context store on `node:sqlite` (`packages/storage`), validated immutable context revisions (`packages/context`), deterministic lexical retrieval, deterministic context assembly with exclusion reasons, and model request provenance captured at the request boundary. Each run's assembled context is saved as an immutable snapshot, so it can be rebuilt after a memory changes. Run `pnpm demo:provenance` for an offline demonstration with a mock model and synthetic memories. It is a plumbing demonstration, not a benchmark: delivery is recorded, influence is not. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -22,7 +23,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
-Context guards (P6), benchmark experiments (P7) and the dashboard (P8) are not built. No benchmark has been run, and this repository contains no measured results. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Context guards and remediation (P6), benchmark experiments (P7) and the dashboard (P8) are not built. No benchmark has been run, and this repository contains no measured results. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
 
@@ -35,6 +36,8 @@ pnpm install
 pnpm demo:autopsy                 # about 30 to 60 seconds. Everything is SIMULATED.
 pnpm demo:autopsy --inspect       # reopen the stored reports from disk and verify them
 pnpm demo:autopsy --seed 8        # another seed: the numbers move, the method does not
+pnpm demo:guards                 # about 30 seconds. SIMULATED. NoGuard vs Basic vs Enhanced
+pnpm demo:guards --verbose       # add per-decision evidence and remediation advice
 ```
 
 What you will see, in order: an agent that finishes a task incorrectly and an independent verifier that says so; the context it was really given, rebuilt from a stored snapshot; a ranking of suspect items that cannot tell two conflicting items apart; a screening investigation with fresh baselines and a removal for each suspect plus a control; a follow-up with a replace and an add; a diagnostic investigation of a source run that never reached a verdict; and, for each, sample sizes, 95% intervals, the operational and the semantic effect side by side, and the limits of the evidence. The reports are then rebuilt from the database rows to prove they are reproducible.
@@ -74,7 +77,7 @@ apps/web              Investigation dashboard (P8)
 packages/agent        Model adapter (P1) and agent runtime with restricted tools (P2), implemented
 packages/context      Context model, ranking, assembly, provenance interfaces (P3, implemented)
 packages/verifier     Independent outcome verification (P4, implemented)
-packages/autopsy        Failure laboratory (P4); replay, investigations and attribution (P5), implemented; guards (P6)
+packages/autopsy        Failure laboratory (P4); replay, investigations and attribution (P5), implemented; guards and remediation (P6)
 packages/telemetry    Sentry instrumentation and redaction (P1, implemented)
 packages/storage      SQLite persistence, retrieval provider, provenance store (P3, implemented)
 benchmarks/           Scenarios, fixtures, runner, results (P4, P7)
@@ -109,6 +112,7 @@ pnpm demo:failure        # offline failure laboratory demo (SIMULATED model beha
 pnpm lab:build           # re-seal benchmarks/scenarios after editing the catalog
 pnpm lab:pilot --scenario <id> --confirm-live   # live, one scenario, up to 6 requests (not run in CI)
 pnpm demo:autopsy        # offline counterfactual replay demo (SIMULATED), see the quickstart
+pnpm demo:guards         # offline guard comparison demo (SIMULATED)
 pnpm lab:replay --run <id> --candidate <revision>   # dry run by default; --confirm-live needs a ceiling and credentials
 ```
 

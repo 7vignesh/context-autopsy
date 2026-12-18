@@ -180,6 +180,30 @@ A run that finishes normally usually needs fewer requests (the simulated runs us
 
 The only live run so far is the P4 pilot recorded above: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one.
 
+## Context guards (P6)
+
+P6 builds protection. It does not measure how well the protection works on real models. That measurement is P7.
+
+### What was tested, and how
+
+All tests are offline and deterministic. They check properties of the guards, not their accuracy:
+
+- **No-op fidelity.** On a clean context every mode delivers the unguarded payload byte for byte, and the guard record says the payload did not change.
+- **Preservation.** Items a guard does not touch keep their text and order. A removal is never backfilled. The payload and item limits still hold. A guard that removes all optional context says so.
+- **Rules.** Each rule, including the exact boundaries of validity windows, supersession, duplicates, inconsistent metadata, the namespace boundary and the hash check, and the fact that an override can lift a soft rule but never a security boundary.
+- **Evidence handling.** Every reason a stored result is set aside, evidence for one intervention type never standing in for another, repeated and conflicting investigations, a changed revision, a tampered report, simulated versus live evidence, a different project or task, small samples and the multiple-comparison correction.
+- **Negative tests for over-filtering.** Contradictory pairs with no decisive evidence are delivered and flagged. Equal evidence against both sides keeps both. One investigation never excludes anything. Suspicion, age and recency alone never exclude anything.
+- **No benchmark knowledge.** The guard sources contain no reference to ground truth, scenario names or planted faults, and the same input gives the same decisions whatever the scenario labels say.
+- **Pipeline.** Real runs through the existing runtime and verifier, including a guarded run that is then replayed (the replay reconstructs what was delivered), concurrent guarded runs, cancellation before the guard and fail-closed behavior.
+
+### What the demonstration shows
+
+`pnpm demo:guards` runs the same task and context under NoGuard, BasicGuard and EnhancedGuard for eight situations: a superseded memory, an expired memory, cross-project contamination (the real laboratory scenario), a contradiction with no evidence, the same contradiction settled by repeated stored investigations, evidence that only supports replacement, insufficient evidence and a clean context. The replay history is produced by the real P5 pipeline in the demo's own database. The model is SIMULATED: a seeded random program swayed by the statements in its context. The few runs per cell show what happened in those runs. They are not rates, and they say nothing about how often a guard helps a real model. The demonstration also prints guard overhead measured on this machine. Those numbers are measurements of synthetic four-item contexts, not targets.
+
+### What remains for P7
+
+Accuracy of each guard against the hidden labels, over all scenario families with real models and repeated runs; false-positive rates on clean controls; the cost of a guard in context removed; and whether guarded runs verify more often than unguarded ones, with intervals. Until then this repository makes no claim about real-world protection.
+
 ## Reproducibility requirements
 
 A results file must include: git commit SHA, package versions, Node version, OS, scenario IDs and content hashes, model and provider identifiers, parameters, N, seeds, price table, start and end times, and raw per-run records. The runner refuses to write a results file when the working tree is dirty, unless a flag marks it as such. Anyone with their own keys can rerun the suite. Differences are expected because of model nondeterminism and provider updates, and are reported as intervals, not as exact matches.
