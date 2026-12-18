@@ -60,6 +60,7 @@ Dependencies point downward only. Details in `docs/ARCHITECTURE.md`.
 - Labels never reach a guard or a model. They are read only after a run, to describe it.
 - Every attempt is recorded. Never drop a failed or inconclusive run. State the denominator of every rate and treat missing measurements as missing.
 - Results come from the runner and are verified by `verifyResults`. Never edit a results file or report a number the runner did not produce. Simulated results are labelled SIMULATED and are never reported as model rates. A change to a metric or interval method changes `BENCH_STATS_VERSION`.
+- Documents quote benchmark numbers only through the generated headline block (`pnpm bench:docs`). Do not type a result into prose.
 - `pnpm bench:offline` stays offline: no network, no credentials, in-memory telemetry only, and no use of `.context-autopsy/context.db`. No test runs the full benchmark.
 
 ## Testing requirements

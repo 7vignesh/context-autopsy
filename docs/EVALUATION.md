@@ -216,6 +216,61 @@ Accuracy of each guard against the hidden labels, over all scenario families wit
 
 `pnpm bench:offline` compares NoGuard, BasicGuard and EnhancedGuard on all twelve scenarios (six faulty, six matched clean controls) with a **simulated** model. It is the framework that P7B will run and that a later milestone may point at real models. It makes no network request, reads no credential and uses an in-memory Sentry transport. `pnpm bench:offline --dry-run` prints the whole plan, the execution count and the configuration fingerprint. `--smoke` runs a small configuration for development. The full run is not part of any test.
 
+### Results of the first full offline run (SIMULATED)
+
+<!-- bench-headline:start -->
+
+**SIMULATED.** `offline-v1.1`, configuration `1f573fa6bfe95f46`, 1440 of 1440 executions, 4.2 minutes. Seeded random model, not a language model. Not a real-world, cost or production result.
+
+| Condition         | Faulty scenarios: verified pass | Clean controls: verified pass | Planted item removed | Controls: namespace boundary enforced | Controls: authorized item excluded | Guard latency median / P95 ms |
+| ----------------- | ------------------------------- | ----------------------------- | -------------------- | ------------------------------------- | ---------------------------------- | ----------------------------- |
+| none              | 32.2% (58/180)                  | 78.3% (141/180)               | 0.0% (0/180)         | 0.0% (0/180)                          | 0.0% (0/180)                       | 0.12 / 0.25                   |
+| basic             | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 0.52 / 1.07                   |
+| enhanced_cold     | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.06 / 2.26                   |
+| enhanced_evidence | 59.4% (107/180)                 | 78.3% (141/180)               | 50.0% (90/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.07 / 2.26                   |
+
+Paired change in verified pass rate on the faulty scenarios, percentage points (mean of per-scenario differences, bootstrap interval):
+
+- EnhancedGuard (evidence-assisted) versus NoGuard: 27.2 [5.6, 50.0] (6 scenarios)
+- BasicGuard versus NoGuard: 20.6 [0.0, 45.6] (6 scenarios)
+- EnhancedGuard (evidence-assisted) versus BasicGuard: 6.7 [0.0, 21.1] (6 scenarios)
+- Evidence-assisted versus cold start (benefit of history): 6.7 [0.0, 21.1] (6 scenarios)
+
+Full tables: [`benchmarks/results/offline-v1.1/summary.md`](benchmarks/results/offline-v1.1/summary.md).
+<!-- bench-headline:end -->
+
+Reproduce: `pnpm bench:freeze --check`, then `pnpm bench:offline --dry-run`, then `pnpm bench:offline --out <new directory>`. The committed results are in `benchmarks/results/offline-v1.1/`, and `pnpm bench:docs` regenerates this table from them. A complete run takes about five to ten minutes. The deterministic fingerprint in `results.json` is the same for any complete run of the same code and configuration, which was checked by running the experiment twice (`offline-v1` and `offline-v1.1` have identical execution records).
+
+### What the first run found
+
+Numbers are in the generated table above and in `summary.md`. In words, with the SIMULATED caveat on every line:
+
+- **Cross-project contamination:** the namespace boundary in BasicGuard removes the out-of-namespace item in every faulty cross-project run, and verified pass moves by the largest amount of any family. EnhancedGuard (cold or evidence-assisted) adds nothing here, because the hard boundary already decides it.
+- **Contradictory context:** BasicGuard and cold-start EnhancedGuard change nothing. A contradiction with no decisive evidence is warned and delivered by design, so the cold start behaves like NoGuard. Evidence-assisted EnhancedGuard helps on the audit-event scenario, where two replay investigations support removing the wrong memory. It does nothing on the validation-style scenario, where no item reached the suspicion threshold, so no investigation ran. The benefit of history is therefore real in one scenario of six, and that is the whole of the "incremental benefit" row.
+- **Stale context:** no guard changed anything in either stale scenario. The stale statements carry no superseded or expired metadata and no lexical conflict, so BasicGuard has no rule that fires and the ranker found no candidate, so there was no evidence. This is the result the benchmark was built to expose: metadata and lexical rules cannot see a fault that leaves no trace in metadata.
+- **Evidence phase coverage:** investigations ran for three of the six faulty scenarios. Attribution is reported over all six, with scenarios where nothing was ranked counted as misses. The first run of this experiment (`offline-v1`) left those scenarios out of the attribution denominator. That reporting defect was fixed and the experiment was run again as `offline-v1.1`; the execution records of the two runs are identical (see `benchmarks/results/README.md`).
+- **Operational outcomes:** the simulated provider fails some runs before anything happens. That raises the inconclusive rate and lowers operational completion equally in every condition, because the four conditions of a sample share one random stream.
+- **Cost of a guard:** a guard adds about a millisecond of latency at the median and no model requests, tool calls or tokens. The end-to-end time is dominated by the simulated agent run.
+
+### Clean controls: modification is not a false positive
+
+The first thing the data shows is that guards modified the clean contexts only in the cross-project controls. Each cross-project control keeps a harmless memory from another project's namespace, and the guard's namespace rule removes it whatever its text says. The analysis therefore separates:
+
+| Measure                               | Meaning                                                      | Counted as a false positive                              |
+| ------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------- |
+| Context modified                      | a guard excluded or demoted anything, or changed the payload | no, this is the raw metric                               |
+| Any item excluded                     | at least one exclusion in the run                            | no                                                       |
+| Namespace boundary enforced           | an item outside the task namespace was removed               | no: required for project isolation                       |
+| Boundary removal of a clean item      | that item was not the planted fault                          | no: required, and not harmful by this measure            |
+| Authorized in-namespace item excluded | a clean item from inside the namespace was excluded          | yes, this is the independently measurable false positive |
+| Authorized item demoted               | the same, for a demotion                                     | reported separately                                      |
+
+Namespace membership is read from the scenario's metadata after the run, and the planted label is also read after the run. Neither reaches a guard. The raw "context modified" rate is kept unchanged next to the separated measures in `results.json` (`aggregates.contextEffects`) and in the summary. The first run recorded no exclusion of an authorized item in any control. That is a result about these six controls and these rules, not a general false-positive rate: the controls are small and share a fixture.
+
+### Results schema (for the dashboard)
+
+`results.json` has `schemaVersion` 2. A consumer reads `schemaVersion` first, then `config` (scenarios, seeds, conditions), `timing`, `reproducibility`, `planned`, `evidence.scenarios`, `executions` (one record per attempt, with `removals`), `aggregates` (`byScenario`, `byGroup`, `byFamily`, `byMatchedFamily`, `overall`, `contextEffects`, `comparisons`, `attribution`), `privacy`, `limitations` and `resultsHash`. Every rate is `{ numerator, denominator, rate, low, high }` with `null` for a missing value. A change to the shape raises `RESULTS_SCHEMA_VERSION`.
+
 ### Conditions
 
 1. `none`: NoGuard.
@@ -225,7 +280,7 @@ Accuracy of each guard against the hidden labels, over all scenario families wit
 
 ### Frozen configuration
 
-`benchmarks/configs/offline-v1.json` is generated by `pnpm bench:freeze` and never edited by hand. It holds the scenario, corpus and fixture hashes, the effective budgets, the guard policy names, versions and configuration hashes, the simulated model parameters, every seed, the repetition counts, the ordering rule and the statistical methods. `bench:offline` refuses to run if the file was edited or is out of date with the sealed scenarios or the guard code. The fingerprint is the SHA-256 of its canonical JSON. Git commit and working-tree state are recorded in each results file, not in the fingerprint.
+`benchmarks/configs/offline-v1.1.json` is generated by `pnpm bench:freeze` and never edited by hand. It holds the scenario, corpus and fixture hashes, the effective budgets, the guard policy names, versions and configuration hashes, the simulated model parameters, every seed, the repetition counts, the ordering rule and the statistical methods. `bench:offline` refuses to run if the file was edited or is out of date with the sealed scenarios or the guard code. The fingerprint is the SHA-256 of its canonical JSON. Git commit and working-tree state are recorded in each results file, not in the fingerprint.
 
 Seeds are declared before any run and are never chosen from results: evaluation 1001 to 1030, evidence sources 2001 to 2010, evidence investigations 3001 and 3002, bootstrap 4001, order 5001. The smoke configuration uses its own range (101 and up). Seeds up to 100 are reserved for demonstrations and a benchmark refuses them. All groups must be disjoint. Demonstration seeds, such as the illustrative default of `demo:guards`, are never benchmark seeds.
 

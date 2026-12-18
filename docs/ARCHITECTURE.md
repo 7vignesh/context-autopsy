@@ -19,9 +19,9 @@ Status: design. P0 contains only empty package placeholders.
 
 ```
 apps/web --> autopsy --> agent --> context <-- storage
-                ï¿½          ï¿½                      ^
-                ï¿½          +--> telemetry         ï¿½
-                +--> verifier                     ï¿½
+                Ã¯Â¿Â½          Ã¯Â¿Â½                      ^
+                Ã¯Â¿Â½          +--> telemetry         Ã¯Â¿Â½
+                +--> verifier                     Ã¯Â¿Â½
                 +--> storage ---------------------+
                 +--> context, telemetry
 ```
@@ -199,18 +199,18 @@ Implemented in `packages/autopsy/src/replay`, on the existing runtime, retrieval
 
 ```
 recorded source run (SQLite)
-   â”‚  loadHistoricalSource: rebuild the snapshot, check every hash
-   â–¼
-HistoricalSource â”€â”€â–º rankCandidates (delivered text + metadata only) â”€â”€â–º SuspicionReport
-   â”‚                                                                          â”‚
-   â–¼                                                                          â–¼
-planInvestigation (seeded rounds, per-run and total caps) â—„â”€â”€ conditions (baseline + interventions)
-   â”‚  preflight: apply every intervention to the snapshot before any run
-   â–¼
-for each planned run, in order:  applyIntervention â”€â–º fixedContext â”€â–º runScenario (fresh workspace,
-   new run and conversation) â”€â–º independent verifier â”€â–º InvestigationRun â”€â–º sink (SQLite)
-   â–¼
-summarizeInvestigation â”€â–º buildAttributionReport â”€â–º stored with the final state (one transaction)
+   Ã¢â€â€š  loadHistoricalSource: rebuild the snapshot, check every hash
+   Ã¢â€“Â¼
+HistoricalSource Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Âº rankCandidates (delivered text + metadata only) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Âº SuspicionReport
+   Ã¢â€â€š                                                                          Ã¢â€â€š
+   Ã¢â€“Â¼                                                                          Ã¢â€“Â¼
+planInvestigation (seeded rounds, per-run and total caps) Ã¢â€”â€žÃ¢â€â‚¬Ã¢â€â‚¬ conditions (baseline + interventions)
+   Ã¢â€â€š  preflight: apply every intervention to the snapshot before any run
+   Ã¢â€“Â¼
+for each planned run, in order:  applyIntervention Ã¢â€â‚¬Ã¢â€“Âº fixedContext Ã¢â€â‚¬Ã¢â€“Âº runScenario (fresh workspace,
+   new run and conversation) Ã¢â€â‚¬Ã¢â€“Âº independent verifier Ã¢â€â‚¬Ã¢â€“Âº InvestigationRun Ã¢â€â‚¬Ã¢â€“Âº sink (SQLite)
+   Ã¢â€“Â¼
+summarizeInvestigation Ã¢â€â‚¬Ã¢â€“Âº buildAttributionReport Ã¢â€â‚¬Ã¢â€“Âº stored with the final state (one transaction)
 ```
 
 ### Source evidence
@@ -269,11 +269,11 @@ One investigation is one Sentry trace: an `investigation` span with child spans 
 A guard sits between context selection and delivery. It is deterministic, runs locally and makes no model call. It reads the delivered text, item metadata and stored replay results. It never reads a scenario, a planted-fault ID, an expected answer or a verification spec.
 
 ```
-retrieval â”€â–º assembly (selection, budgets) â”€â–º GUARD â”€â–º delivery to the model
-                      â”‚                         â”‚
-                      â”‚                         â”œâ”€ decisions per delivered item (allow / warn / demote / exclude)
-                      â”‚                         â”œâ”€ remediation advice (never applied)
-                      â””â”€ unguarded snapshot â—„â”€â”€â”€â”´â”€ guarded snapshot + guard record (SQLite)
+retrieval Ã¢â€â‚¬Ã¢â€“Âº assembly (selection, budgets) Ã¢â€â‚¬Ã¢â€“Âº GUARD Ã¢â€â‚¬Ã¢â€“Âº delivery to the model
+                      Ã¢â€â€š                         Ã¢â€â€š
+                      Ã¢â€â€š                         Ã¢â€Å“Ã¢â€â‚¬ decisions per delivered item (allow / warn / demote / exclude)
+                      Ã¢â€â€š                         Ã¢â€Å“Ã¢â€â‚¬ remediation advice (never applied)
+                      Ã¢â€â€Ã¢â€â‚¬ unguarded snapshot Ã¢â€”â€žÃ¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â´Ã¢â€â‚¬ guarded snapshot + guard record (SQLite)
 ```
 
 ### Where the code lives
@@ -354,6 +354,10 @@ The guard is a `context guard` span under the agent run, after `context retrieva
 - `metrics.ts`: pure functions from execution records to rates, intervals and paired comparisons.
 - `report.ts`: builds the results object, verifies it, and renders the Markdown summary.
 - `run.ts`: orchestrates both phases, scans every captured telemetry envelope for scenario text, task text and paths, and writes results.
+
+### Benchmark results and the dashboard (P7)
+
+The benchmark writes `results.json` (schema version 2) and a Markdown summary that is rendered from it. Results are read by file. The future dashboard (P8) should read `benchmarks/results/*/results.json` through a small loader that checks `schemaVersion` and calls `verifyResults`, and should not recompute metrics. The README and EVALUATION headline table is generated from the committed results by `pnpm bench:docs`, and a test checks that it matches.
 
 ## Independent verification
 
