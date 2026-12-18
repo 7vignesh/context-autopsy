@@ -656,3 +656,76 @@ describe("statistics helpers", () => {
     expect(() => normalQuantile(0)).toThrow(RangeError);
   });
 });
+
+describe("independence of historical evidence", () => {
+  const exclusion = async (evidence: readonly InterventionEvidence[]) => {
+    const out = await runGuard(guardWith(evidence), inputOf(ITEMS));
+    return by(out.result.decisions, SNAKE);
+  };
+
+  it("counts one investigation once, however many of its conditions or records say the same", async () => {
+    const d = await exclusion([
+      helps(SNAKE, "same", { conditionId: "remove-1" }),
+      helps(SNAKE, "same", { conditionId: "remove-2" }),
+      helps(SNAKE, "same", { conditionId: "remove-3" }),
+    ]);
+    expect(d.action).toBe("warn");
+    expect(d.reasonCode).toBe("evidence_insufficient");
+  });
+
+  it("does not let an exact duplicate record add strength", async () => {
+    const one = helps(SNAKE, "dup");
+    const d = await exclusion([one, { ...one }]);
+    expect(d.action).toBe("warn");
+  });
+
+  it("treats two simulated investigations of one deterministic experiment as one", async () => {
+    const d = await exclusion([
+      helps(SNAKE, "run-a", { experimentKey: "same-source-seed-settings" }),
+      helps(SNAKE, "run-b", { experimentKey: "same-source-seed-settings" }),
+    ]);
+    expect(d.action).toBe("warn");
+    expect(d.reasonCode).toBe("evidence_insufficient");
+  });
+
+  it("still excludes on two distinct experiments", async () => {
+    const d = await exclusion([
+      helps(SNAKE, "run-a", { experimentKey: "k1" }),
+      helps(SNAKE, "run-b", { experimentKey: "k2" }),
+    ]);
+    expect(d.action).toBe("exclude");
+  });
+
+  it("chains duplicates: A and B share a key, B and C share an investigation", async () => {
+    const d = await exclusion([
+      helps(SNAKE, "a", { experimentKey: "k" }),
+      helps(SNAKE, "b", { experimentKey: "k", conditionId: "remove-1" }),
+      helps(SNAKE, "b", { experimentKey: "k2", conditionId: "remove-2" }),
+    ]);
+    expect(d.action).toBe("warn");
+  });
+
+  it("keeps a contradiction inside one investigation visible instead of averaging it away", async () => {
+    const d = await exclusion([
+      helps(SNAKE, "x", { conditionId: "remove-1" }),
+      harmful(SNAKE, "x"),
+      helps(SNAKE, "y"),
+    ]);
+    expect(d.action).not.toBe("exclude");
+  });
+
+  it("does not let duplicate evidence of harm look like several confirmations either", async () => {
+    const d = await exclusion([
+      { ...harmful(SNAKE, "h"), experimentKey: "same" },
+      { ...harmful(SNAKE, "h2"), experimentKey: "same" },
+      helps(SNAKE, "i1"),
+    ]);
+    expect(d.reasonCode).toBe("evidence_conflicting");
+  });
+
+  it("preserves conflicting evidence from distinct investigations", async () => {
+    const d = await exclusion([helps(SNAKE, "i1"), helps(SNAKE, "i2"), harmful(SNAKE, "i3")]);
+    expect(d.action).toBe("warn");
+    expect(d.reasonCode).toBe("evidence_conflicting");
+  });
+});

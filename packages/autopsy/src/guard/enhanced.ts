@@ -147,6 +147,39 @@ function collect(
   return { found };
 }
 
+/**
+ * Collapses results that are not independent. Results from one investigation, and simulated
+ * investigations that repeat one deterministic experiment (same source, seed, settings and target),
+ * count once. If they disagree the one result is `conflicting`, so duplicates never add strength
+ * and never hide a contradiction.
+ */
+function independentUnits(list: readonly Judged[]): Judged[] {
+  const parent = list.map((_, i) => i);
+  const find = (i: number): number => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r] as number;
+    return r;
+  };
+  const seen = new Map<string, number>();
+  list.forEach((j, i) => {
+    for (const key of [
+      `i:${j.e.investigationId}`,
+      ...(j.e.experimentKey === undefined ? [] : [`k:${j.e.experimentKey}`]),
+    ]) {
+      const at = seen.get(key);
+      if (at === undefined) seen.set(key, i);
+      else parent[find(i)] = find(at);
+    }
+  });
+  const groups = new Map<number, Judged[]>();
+  list.forEach((j, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), j]));
+  return [...groups.values()].map((g) => {
+    const first = g[0] as Judged;
+    if (g.every((x) => x.verdict === first.verdict)) return first;
+    return { ...first, verdict: "conflicting" as const };
+  });
+}
+
 const countOf = (list: readonly Judged[], v: Verdict): number =>
   list.filter((j) => j.verdict === v).length;
 
@@ -161,7 +194,8 @@ interface Proposal {
 function propose(found: RevisionEvidence, policy: GuardPolicy): Proposal | undefined {
   const rules = policy.enhanced.evidence;
   const evidence: GuardEvidence[] = [];
-  const { removal, replacement } = found;
+  const removal = independentUnits(found.removal);
+  const replacement = independentUnits(found.replacement);
   const improved = countOf(removal, "improvement");
   // Evidence from another task can raise a warning. It can never count toward removing an item.
   const improvedHere = removal.filter((j) => j.verdict === "improvement" && j.taskMatch).length;

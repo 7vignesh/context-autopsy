@@ -325,3 +325,27 @@ describe("the three modes on contexts from the laboratory", () => {
 
 void Db;
 void scriptedModel;
+
+describe("duplicate deterministic experiments on the real pipeline", () => {
+  it("does not treat the same simulated experiment repeated under a new ID as corroboration", async () => {
+    const fx = await makeSource();
+    await investigate(fx, "same");
+    await investigate(fx, "same");
+    const evidence = loadGuardEvidence(fx.db).filter((e) => e.integrity === "verified");
+    expect(new Set(evidence.map((e) => e.investigationId)).size).toBe(2);
+    const keys = evidence
+      .filter((e) => e.targetRevisionId === "mem-u02@1")
+      .map((e) => e.experimentKey);
+    expect(keys[0]).toBeDefined();
+    expect(new Set(keys).size).toBe(1);
+    const duplicated = await guarded(fx, enhanced(fx));
+    expect(
+      duplicated.run.agent.guard?.decisions.find((d) => d.revisionId === "mem-u02@1"),
+    ).toMatchObject({ action: "warn", reasonCode: "evidence_insufficient" });
+    await investigate(fx, "different");
+    const corroborated = await guarded(fx, enhanced(fx));
+    expect(
+      corroborated.run.agent.guard?.decisions.find((d) => d.revisionId === "mem-u02@1")?.action,
+    ).toBe("exclude");
+  }, 300_000);
+});

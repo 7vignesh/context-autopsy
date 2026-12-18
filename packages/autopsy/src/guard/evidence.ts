@@ -1,4 +1,5 @@
 import type { Db } from "@context-autopsy/storage";
+import { createHash } from "node:crypto";
 import { SqliteInvestigationStore } from "@context-autopsy/storage";
 import { verifyStoredReport } from "../replay/persist.js";
 import type { AttributionReport } from "../replay/report.js";
@@ -11,6 +12,12 @@ import { wilson } from "../replay/stats.js";
 export interface InterventionEvidence {
   readonly investigationId: string;
   readonly conditionId: string;
+  /**
+   * Identifies the experiment that produced this result. Two simulated investigations with the same
+   * source run, seed, settings and target are one deterministic experiment run twice, not two
+   * independent confirmations. Undefined means the investigation ID alone identifies it.
+   */
+  readonly experimentKey?: string | undefined;
   readonly interventionType: "remove" | "replace" | "add";
   /** The revision that was removed or replaced. Undefined for an addition. */
   readonly targetRevisionId: string | undefined;
@@ -33,6 +40,17 @@ export interface InterventionEvidence {
   readonly intervention: { readonly pass: number; readonly fail: number };
   /** The classification the report itself reached. */
   readonly reportedEvidence: string;
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (typeof value === "object" && value !== null)
+    return `{${Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
 }
 
 /** Acklam's approximation of the standard normal quantile. Accurate to about 1e-9. */
@@ -142,6 +160,26 @@ export function loadGuardEvidence(db: Db): InterventionEvidence[] {
       const base = {
         investigationId,
         conditionId: condition.conditionId,
+        experimentKey:
+          stored.sourceMode === "simulated"
+            ? createHash("sha256")
+                .update(
+                  canonical({
+                    sourceRunId: stored.sourceRunId,
+                    sourceSnapshotId: stored.sourceSnapshotId,
+                    fixtureHash: stored.fixtureHash,
+                    taskHash: stored.taskHash,
+                    seed: stored.seed,
+                    repetitions: stored.repetitions,
+                    budgets: stored.budgets,
+                    target: stored.target,
+                    kind: condition.kind,
+                    removed: manifest?.contentHashes?.removed,
+                    spec: condition.spec,
+                  }),
+                )
+                .digest("hex")
+            : undefined,
         interventionType: condition.kind,
         targetRevisionId:
           condition.kind === "add" ? undefined : (manifest?.targetRevisionId ?? spec?.revisionId),
