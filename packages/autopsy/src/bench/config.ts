@@ -9,8 +9,12 @@ import { PULL_DECLARED, SCENARIO_PROFILES } from "./profiles.js";
 import type { ProfileSpec } from "./profiles.js";
 
 export const BENCH_CONFIG_VERSION = 1;
-/** Bump when an interval method, a metric definition or an assessment rule changes. */
-export const BENCH_STATS_VERSION = "bench-stats@1";
+/**
+ * Bump when an interval method, a metric definition or an assessment rule changes.
+ * bench-stats@2: the attribution rates keep a scenario with no ranked candidate in the denominator
+ * (version 1 left it out), and add the all-scenario overview, evidence coverage and collateral tables.
+ */
+export const BENCH_STATS_VERSION = "bench-stats@2";
 
 /** The four conditions of the matrix, in their declared order. */
 export const CONDITIONS = ["none", "basic", "enhanced_cold", "enhanced_evidence"] as const;
@@ -92,7 +96,7 @@ export const range = (from: number, to: number): number[] =>
   Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
 const FULL = {
-  benchmarkId: "offline-v1",
+  benchmarkId: "offline-v1.1",
   scenarios: null as readonly string[] | null,
   evaluation: range(1001, 1030),
   evidenceSources: range(2001, 2010),
@@ -102,7 +106,7 @@ const FULL = {
   repetitions: 20,
 } as const;
 const SMOKE = {
-  benchmarkId: "offline-smoke-v1",
+  benchmarkId: "offline-smoke-v1.1",
   scenarios: [
     "contradictory-audit-events",
     "contradictory-audit-events-control",
@@ -336,7 +340,7 @@ export function buildOrder(config: BenchConfig): Block[] {
 export const orderFingerprint = (blocks: readonly Block[]): string =>
   sha256Hex(canonicalJson(blocks));
 
-export const FROZEN_CONFIG_PATH = ["benchmarks", "configs", "offline-v1.json"] as const;
+export const FROZEN_CONFIG_PATH = ["benchmarks", "configs", "offline-v1.1.json"] as const;
 
 export interface FrozenFile {
   readonly fingerprint: string;

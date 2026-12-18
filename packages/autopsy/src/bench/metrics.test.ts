@@ -284,12 +284,14 @@ describe("aggregates and attribution", () => {
     expect(a.intervalsReported).toBeGreaterThan(0);
   });
 
-  it("scores attribution on ranked scenarios only, with the denominator shown", () => {
+  it("keeps a scenario with no ranked candidate in the denominator as a miss", () => {
     const a = attribution([
       {
         scenarioId: "a",
         status: "investigated",
-        sourceAttempts: [],
+        sourceAttempts: [
+          { seed: 1, verdict: "FAIL", outcomeClass: "semantic_failure", usedAsSource: true },
+        ],
         ranking: [{ revisionId: "x@1", score: 1 }],
         plantedRank: 1,
         investigations: [
@@ -307,18 +309,41 @@ describe("aggregates and attribution", () => {
       },
       {
         scenarioId: "b",
-        status: "no_failing_source",
-        sourceAttempts: [],
+        status: "no_candidates",
+        sourceAttempts: [
+          { seed: 1, verdict: "FAIL", outcomeClass: "semantic_failure", usedAsSource: true },
+        ],
         ranking: [],
         plantedRank: undefined,
         investigations: [],
         executions: 1,
       },
     ]);
-    expect(a.scenariosRanked).toBe(1);
-    expect(a.topOne).toMatchObject({ numerator: 1, denominator: 1 });
+    // The unranked scenario stays in the denominator. Version 1 of the metric dropped it.
+    expect(a).toMatchObject({ scenarios: 2, scenariosWithFailingSource: 2, unranked: 1 });
+    expect(a.topOne).toMatchObject({ numerator: 1, denominator: 2, rate: 0.5 });
+    expect(a.topThree).toMatchObject({ numerator: 1, denominator: 2 });
+    expect(a.replayTestedScenarios).toMatchObject({ numerator: 1, denominator: 2 });
     expect(a.replaySupported).toMatchObject({ numerator: 1, denominator: 1 });
     expect(attribution([]).topOne.rate).toBeNull();
+  });
+
+  it("does not count a scenario with no failing original run in the denominator", () => {
+    const a = attribution([
+      {
+        scenarioId: "c",
+        status: "no_failing_source",
+        sourceAttempts: [
+          { seed: 1, verdict: "PASS", outcomeClass: "verified_pass", usedAsSource: false },
+        ],
+        ranking: [],
+        plantedRank: undefined,
+        investigations: [],
+        executions: 1,
+      },
+    ]);
+    expect(a).toMatchObject({ scenarios: 1, scenariosWithFailingSource: 0 });
+    expect(a.topOne.rate).toBeNull();
   });
 });
 

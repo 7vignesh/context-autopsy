@@ -13,7 +13,6 @@ import type {
   GroupSummary,
   PooledPaired,
   Rate,
-  Total,
 } from "./metrics.js";
 
 /**
@@ -371,6 +370,20 @@ export function renderSummary(results: BenchResults): string {
     );
   }
   lines.push("");
+  lines.push("### Collateral in the faulty scenarios");
+  lines.push("");
+  lines.push(
+    "| Condition | Authorized in-namespace clean item excluded | Authorized item demoted | Out-of-namespace clean item removed |",
+  );
+  lines.push("|---|---|---|---|");
+  for (const c of conds) {
+    const e = a.contextEffects.faulty[c];
+    if (e === undefined) continue;
+    lines.push(
+      `| ${c} | ${pct(e.authorizedExclusion)} | ${pct(e.authorizedDemotion)} | ${pct(e.boundaryEnforcementOnClean)} |`,
+    );
+  }
+  lines.push("");
   lines.push("## Paired differences in verified pass rate (percentage points, second minus first)");
   lines.push("");
   lines.push(
@@ -421,35 +434,57 @@ export function renderSummary(results: BenchResults): string {
         .join(" | ")} |`,
     );
   lines.push("");
-  lines.push("## Guard overhead and effort (simulated)");
+  lines.push("## Guard overhead and effort (simulated, all 720 runs per condition)");
   lines.push("");
   lines.push(
     "| Condition | Guard latency median / P95 ms | Model requests (mean, runs) | Tool calls (mean, runs) | Simulated input tokens (mean, runs reporting) | End to end ms median / P95 |",
   );
   lines.push("|---|---|---|---|---|---|");
   for (const condition of conds) {
-    const fg = a.byGroup.faulty[condition]?.pooled;
-    const cg = a.byGroup.control[condition]?.pooled;
-    if (fg === undefined || cg === undefined) continue;
-    const both = (f: (x: CellSummary) => Total): { mean: number | null; runs: number } => {
-      const runs = f(fg).reportedRuns + f(cg).reportedRuns;
-      return { mean: runs === 0 ? null : (f(fg).sum + f(cg).sum) / runs, runs };
-    };
-    const req = both((x) => x.modelRequests);
-    const tool = both((x) => x.toolCalls);
-    const tok = both((x) => x.simulatedTokens.input);
-    const latencyRuns = fg.guardLatencyMs.n + cg.guardLatencyMs.n;
+    const o = a.overall[condition];
+    if (o === undefined) continue;
     lines.push(
-      `| ${condition} | ${num(fg.guardLatencyMs.median, 3)} / ${num(fg.guardLatencyMs.p95, 3)} (n=${latencyRuns}, faulty scenarios) | ${num(req.mean, 2)} (${req.runs}) | ${num(tool.mean, 2)} (${tool.runs}) | ${num(tok.mean, 0)} (${tok.runs}) | ${num(fg.endToEndMs.median, 1)} / ${num(fg.endToEndMs.p95, 1)} |`,
+      `| ${condition} | ${num(o.guardLatencyMs.median, 3)} / ${num(o.guardLatencyMs.p95, 3)} (n=${o.guardLatencyMs.n}) | ${num(o.modelRequests.mean, 2)} (${o.modelRequests.reportedRuns}) | ${num(o.toolCalls.mean, 2)} (${o.toolCalls.reportedRuns}) | ${num(o.simulatedTokens.input.mean, 0)} (${o.simulatedTokens.input.reportedRuns}) | ${num(o.endToEndMs.median, 1)} / ${num(o.endToEndMs.p95, 1)} |`,
     );
   }
+  lines.push("");
+  lines.push("## Evidence phase coverage (what the evidence-assisted guard could use)");
+  lines.push("");
+  lines.push(
+    "| Faulty scenario | Phase A status | Attempts to find a failing run | Planted item rank | Top candidates (score) | Investigations |",
+  );
+  lines.push("|---|---|---|---|---|---|");
+  for (const s of results.evidence.scenarios) {
+    const top = s.ranking
+      .slice(0, 3)
+      .map((r) => `${r.revisionId} (${r.score})`)
+      .join(", ");
+    lines.push(
+      `| ${s.scenarioId} | ${s.status.replaceAll("_", " ")} | ${s.sourceAttempts.length} | ${s.plantedRank ?? "not ranked"} | ${top === "" ? "none" : top} | ${s.investigations.length} |`,
+    );
+  }
+  lines.push("");
+  lines.push(
+    "A scenario with status `no candidates` had no item reach the suspicion threshold, so no replay investigation was run and the evidence-assisted guard has nothing to use there. That is a limit of the ranking rules, which read metadata and lexical overlap only.",
+  );
   lines.push("");
   const at = a.attribution;
   lines.push("## Attribution (offline, scored against labels afterwards)");
   lines.push("");
   lines.push(
-    `Planted item ranked first: ${pct(at.topOne)}${ci(at.topOne)}. Within the top three: ${pct(at.topThree)}${ci(at.topThree)}. Replay found a supported improvement for it: ${pct(at.replaySupported)}${ci(at.replaySupported)}. ${at.note}`,
+    `Denominator: ${at.scenariosWithFailingSource} of ${at.scenarios} faulty scenarios had a failing original run to investigate. Scenarios where the ranker returned no candidate (${at.unranked}) count as misses.`,
   );
+  lines.push("");
+  lines.push(`- Planted item ranked first: ${pct(at.topOne)}${ci(at.topOne)}`);
+  lines.push(`- Planted item within the top three: ${pct(at.topThree)}${ci(at.topThree)}`);
+  lines.push(
+    `- Scenarios where a replay investigation tested the planted item: ${pct(at.replayTestedScenarios)}${ci(at.replayTestedScenarios)}`,
+  );
+  lines.push(
+    `- Investigations that tested it and found a supported improvement: ${pct(at.replaySupported)}${ci(at.replaySupported)}`,
+  );
+  lines.push("");
+  lines.push(at.note);
   lines.push("");
   lines.push("## Privacy and isolation");
   lines.push("");

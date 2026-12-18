@@ -1,6 +1,6 @@
 {
   "config": {
-    "benchmarkId": "offline-v1",
+    "benchmarkId": "offline-v1.1",
     "conditions": [
       "none",
       "basic",
@@ -415,8 +415,8 @@
         "Pooled difference with a two-stage bootstrap over scenarios and then seeds",
         "No correction for multiple comparisons: every interval is descriptive"
       ],
-      "version": "bench-stats@1"
+      "version": "bench-stats@2"
     }
   },
-  "fingerprint": "0d2d1b6118ffede611b26cb5abc59918894ce74b404e7bfa501dde019318e372"
+  "fingerprint": "1f573fa6bfe95f4685883ec8643b052a4be4b52617bbe3e9ae0a7c5032994368"
 }

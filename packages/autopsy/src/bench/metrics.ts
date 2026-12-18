@@ -406,35 +406,51 @@ export function compare(
 }
 
 export interface AttributionSummary {
-  /** Faulty scenarios where a failing original run was found and ranked. */
-  readonly scenariosRanked: number;
+  /** Every faulty scenario in the configuration. */
+  readonly scenarios: number;
+  /** Faulty scenarios where a failing original run was found. This is the denominator of the rates. */
+  readonly scenariosWithFailingSource: number;
+  /** Of those, scenarios where the ranker returned no candidate for the planted item. They count as misses. */
+  readonly unranked: number;
   readonly topOne: Rate;
   readonly topThree: Rate;
-  /** Investigations that tested the planted item and found a supported improvement. */
+  /** Scenarios where at least one replay investigation tested the planted item. */
+  readonly replayTestedScenarios: Rate;
+  /** Of the investigations that tested the planted item, those that found a supported improvement. */
   readonly replaySupported: Rate;
   readonly note: string;
 }
 
+/**
+ * Scored offline against the planted item. A scenario where the ranker returned nothing, or did
+ * not rank the planted item, is a miss and stays in the denominator.
+ */
 export function attribution(scenarios: readonly EvidenceScenarioRecord[]): AttributionSummary {
-  const ranked = scenarios.filter((s) => s.ranking.length > 0);
+  const withSource = scenarios.filter((s) => s.sourceAttempts.some((a) => a.usedAsSource));
   const tested = scenarios.flatMap((s) =>
     s.investigations.filter((i) => i.plantedItemEvidence !== undefined),
   );
   return {
-    scenariosRanked: ranked.length,
-    topOne: rateOf(ranked.filter((s) => s.plantedRank === 1).length, ranked.length),
+    scenarios: scenarios.length,
+    scenariosWithFailingSource: withSource.length,
+    unranked: withSource.filter((s) => s.plantedRank === undefined).length,
+    topOne: rateOf(withSource.filter((s) => s.plantedRank === 1).length, withSource.length),
     topThree: rateOf(
-      ranked.filter((s) => s.plantedRank !== undefined && s.plantedRank <= 3).length,
-      ranked.length,
+      withSource.filter((s) => s.plantedRank !== undefined && s.plantedRank <= 3).length,
+      withSource.length,
+    ),
+    replayTestedScenarios: rateOf(
+      withSource.filter((s) => s.investigations.some((i) => i.plantedItemEvidence !== undefined))
+        .length,
+      withSource.length,
     ),
     replaySupported: rateOf(
       tested.filter((i) => i.plantedItemEvidence === "improvement_supported").length,
       tested.length,
     ),
-    note: "Scored offline against the planted item after the ranking and the replays were done. The ranking never saw a label. At most six scenarios: this is an illustration, not an accuracy estimate.",
+    note: "Scored offline against the planted item after the ranking and the replays were done. The ranking never saw a label. A scenario with no ranked candidate counts as a miss. Tied scores make a rank arbitrary. At most six scenarios: this is an illustration, not an accuracy estimate.",
   };
 }
-
 /**
  * What a guard did to the context, separated by why. The labels and the namespace are read after
  * the run. A removal can be (a) a planted fault, (b) a clean item from outside the task namespace,
@@ -519,6 +535,8 @@ export function effectsOf(records: readonly ExecutionRecord[]): ContextEffects {
 
 export interface Aggregates {
   readonly byScenario: Readonly<Record<string, Readonly<Record<string, CellSummary>>>>;
+  /** Every scenario together, per condition. */
+  readonly overall: Readonly<Record<string, CellSummary>>;
   readonly byGroup: Readonly<Record<"faulty" | "control", Readonly<Record<string, GroupSummary>>>>;
   readonly byFamily: Readonly<Record<string, Readonly<Record<string, GroupSummary>>>>;
   /** Faulty and control scenarios of each family, for the same four conditions. */
@@ -581,6 +599,9 @@ export function computeAggregates(
   const comparisons = COMPARISONS.map(([a, b]) => compare(config, records, a, b));
   return {
     byScenario,
+    overall: Object.fromEntries(
+      conditions.map((c) => [c, summarize(records.filter((r) => r.condition === c))]),
+    ),
     byGroup: {
       faulty: groupBy(idsOf((s) => !s.control)),
       control: groupBy(idsOf((s) => s.control)),

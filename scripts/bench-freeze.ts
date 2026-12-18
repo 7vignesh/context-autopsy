@@ -2,7 +2,7 @@
  * Writes the frozen configuration of the offline benchmark, or checks that the committed one is
  * current. The file is generated, never edited by hand.
  *
- *   pnpm bench:freeze            write benchmarks/configs/offline-v1.json
+ *   pnpm bench:freeze            write benchmarks/configs/offline-v1.1.json
  *   pnpm bench:freeze --check    fail if the committed file is not what the code produces
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
