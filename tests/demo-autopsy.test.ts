@@ -14,7 +14,7 @@ describe("pnpm demo:autopsy entry point", () => {
   const SECRETS = {
     SENTRY_DSN: `https://${"3a2b".repeat(8)}@127.0.0.1:9/1`,
     GOOGLE_GENERATIVE_AI_API_KEY: "AIzaSyFAKEKEYFORTESTINGONLY0123456789abc",
-    OPENAI_API_KEY: "sk-FAKEKEYFORTESTINGONLY0123456789abcdef",
+    OPENAI_API_KEY: `${"sk-"}${"FAKEKEY".repeat(5)}`,
   };
   const run = (args: string[], cwd = dir) =>
     spawnSync(
@@ -38,7 +38,8 @@ describe("pnpm demo:autopsy entry point", () => {
     // A .env in the working directory must not be read either.
     writeFileSync(
       join(dir, ".env"),
-      "SENTRY_DSN=https://deadbeefdeadbeefdeadbeefdeadbeef@o0.ingest.sentry.io/9\nGOOGLE_GENERATIVE_AI_API_KEY=ENV-FILE-SECRET-VALUE\n",
+      `SENTRY_DSN=${["https://", "deadbeef".repeat(4), "@o0.ingest.sentry.io/9"].join("")}\n` +
+        "GOOGLE_GENERATIVE_AI_API_KEY=ENV-FILE-SECRET-VALUE\n",
     );
     const r = run(["--reps", "3", "--seed", "7", "--db", db, "--export", exportFile]);
     expect(r.status).toBe(0);

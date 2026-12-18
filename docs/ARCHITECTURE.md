@@ -141,9 +141,9 @@ Provenance is taken inside the model middleware, from the prompt that is about t
 
 If a provenance write fails, the run fails with `provenance_error` and no further provider call is made. The record links the request to the run ID, conversation ID, request index, provider, model, timestamps and the Sentry trace ID when telemetry is enabled. No model span ID is stored: the model span is created inside the Sentry integration and the active span at the middleware is not reliably that span.
 
-### How replay will use this
+### How replay uses this
 
-Counterfactual replay (P5) will take a recorded `AssemblySnapshot` as its baseline, rebuild the delivered context with `reconstructContext` (which re-checks hashes and works after the original memory changed or was deleted), and run the same task with the context changed. Replay is not deterministic because model output is not. A snapshot says what was sent, not what caused a result.
+Counterfactual replay (P5, below) takes a recorded `AssemblySnapshot` as its baseline, rebuild the delivered context with `reconstructContext` (which re-checks hashes and works after the original memory changed or was deleted), and runs the same task with the context changed. Replay is not deterministic because model output is not. A snapshot says what was sent, not what caused a result.
 
 ## Failure laboratory (P4)
 
@@ -193,17 +193,76 @@ For each planted revision the run records how far it got, and nothing more:
 
 `lab_executions` (scenario, telemetry ID, family, control link, scenario and fixture hashes, mode `simulated` or `live`, outcome class, fault exposure, faulty revision IDs, and the exact retrieval, selection and budget settings) and `verdicts` (verifier version, result, per-check details including expected and observed values, categories, counts, timing). Both are immutable, one execution per run, written atomically.
 
-## Counterfactual replay flow
+## Counterfactual replay (P5)
 
-1. Select a failed run (verifier verdict is incorrect) and its recorded assembly snapshot (see "How replay will use this").
-2. Select candidate items using heuristics: age against validity, conflict with other items, project mismatch, or a missing expected fact.
-3. For each candidate, define interventions: remove, replace with a corrected item, or add the missing item.
-4. Replay each condition N times in fresh fixtures, including N baseline replays with unmodified context.
-5. Verify every replay independently.
-6. Compare the pass rate per condition with the baseline and report the difference, N, and an interval.
-7. Rank candidates. Report an item as a probable contributor only when the effect is consistent across repeats. Report weak or unclear evidence as such.
+Implemented in `packages/autopsy/src/replay`, on the existing runtime, retrieval-free snapshot delivery and independent verifier. The replay code adds no new way to call a model and no new way to judge an outcome.
 
-Interactions between items are real. Single-item interventions can miss combined effects, so pairwise interventions are an explicit follow-up for suspicious sets.
+```
+recorded source run (SQLite)
+   │  loadHistoricalSource: rebuild the snapshot, check every hash
+   ▼
+HistoricalSource ──► rankCandidates (delivered text + metadata only) ──► SuspicionReport
+   │                                                                          │
+   ▼                                                                          ▼
+planInvestigation (seeded rounds, per-run and total caps) ◄── conditions (baseline + interventions)
+   │  preflight: apply every intervention to the snapshot before any run
+   ▼
+for each planned run, in order:  applyIntervention ─► fixedContext ─► runScenario (fresh workspace,
+   new run and conversation) ─► independent verifier ─► InvestigationRun ─► sink (SQLite)
+   ▼
+summarizeInvestigation ─► buildAttributionReport ─► stored with the final state (one transaction)
+```
+
+### Source evidence
+
+`loadHistoricalSource` reads a run from storage and rejects it unless the evidence is consistent: every request that carries a snapshot names the same snapshot, matches its payload hash and its delivered revision IDs; the snapshot is rebuilt and its hashes verified; the scenario and fixture hashes match the loaded scenario file; the recorded budgets are valid. Corrupted or missing evidence is a `ReplayError`. A difference in provider, model, mode (live or simulated), effective budgets or verifier version is not an error: it is returned as a non-comparable label, and an investigation refuses to run on it unless the caller allows it. No retrieval runs and the current memory store is never read, so a replay still works after an item was edited, superseded or deleted.
+
+### Intervention semantics
+
+`applyIntervention` takes the verified snapshot and one change. Unaffected items keep their exact text and order. Nothing is backfilled and no ranking is redone. The original snapshot is never modified.
+
+| Type       | Meaning                                                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `baseline` | The recorded payload text, byte for byte. A fresh run, not the source run.                                                                                               |
+| `remove`   | One delivered revision is left out. The context is one item shorter.                                                                                                     |
+| `replace`  | One delivered revision is swapped, in the same position, for an item the operator supplies. It is validated like any context item and may not duplicate an existing one. |
+| `add`      | An operator-supplied item is added, at the end unless a position is given.                                                                                               |
+
+Replacement and added text always come from the operator. The hidden ground truth is never used as correction content. The result must fit the original payload budget. Each condition produces a new snapshot, a payload hash and a manifest (type, target, item lists before and after, content hashes). Manifests hold hashes, not text.
+
+### Isolation
+
+Every replay gets a new run ID, a new conversation, a fresh disposable copy of the fixture and a fresh model object. Replays pass no revision IDs to exposure tracking, and their stored execution records no fault IDs. The source run's rows are never written, and a database trigger forbids using the source run as a replay run.
+
+### Candidate suspicion
+
+`rankCandidates` is deterministic and takes no scenario and no ground truth. Signals, each with an explanation and evidence: superseded, expired or not-yet-valid metadata, cross-project namespace, age, two items on one topic that name different identifiers, and identifiers that also appear in a failed check's observed output. A suspicion is a hypothesis to test. Ties are reported as ambiguous, and an empty result is reported as insufficient evidence. Items can be selected by hand.
+
+### Investigation runner
+
+`planInvestigation` is pure. It builds the schedule in seeded rounds in which every condition appears once, in random order, so a schedule cut short is still balanced. `runInvestigation` runs it: one fresh baseline repetition per round (the source run is never counted), the same model settings and effective budgets for every condition, an investigation-wide request ceiling in addition to the per-run ceiling (never above six), and cancellation through an `AbortSignal`. A live run that fails on quota, rate limit or authentication stops the investigation; completed runs are kept and the rest are marked `skipped_provider_failure`. Nothing is retried and no other provider or model is tried. Requests are charged once per run. Observed requests and requests reserved after a crash are tracked separately. A storage failure stops the investigation with the in-memory result attached and is never recorded as a run failure.
+
+### Persistence (migrations 3 to 5)
+
+- Migration 3, `tool_executions`: bounded tool history. Statuses `success`, `error`, `rejected`, `cancelled`. No arguments, patches, file contents or free-text errors. Runs made before migration 3 have no tool history and none is invented.
+- Migration 4: `investigations`, `investigation_candidates`, `investigation_conditions`, `investigation_runs`, `investigation_reports`. Planned runs are written before the first run starts. Finished investigations, finished runs, conditions, candidates and reports are immutable and never deleted (triggers). Foreign keys tie runs to `agent_runs` and `assembly_snapshots`.
+- Migration 5: `investigation_leases` and the `skipped_provider_failure` run status (the runs table is rebuilt with its rows and triggers). The condition order is kept in an `ordinal` column.
+- Writes are single transactions. Repeating a state update is a no-op. A finished state cannot change.
+- **Ownership and recovery.** `begin` takes a lease for the process that runs the investigation. Every write by the owner renews it, and finishing ends it. Only the owner may write. `recoverStale` marks an investigation abandoned (running runs `interrupted`, unstarted runs `skipped_interrupted`) only when its lease has expired. A second process that finds a live lease leaves the investigation alone and reports it as skipped. Recovery writes records only: it never starts a run and never makes a request.
+- Reports are versioned (`schemaVersion`, `methodVersion`) and hashed. `verifyStoredReport` rebuilds a report from the stored rows and compares it with the stored one.
+
+### Reports
+
+`buildAttributionReport` is pure and deterministic. It reports pass rates, counts, usage and the two effects with intervals, classifies the evidence per intervention, and always lists the limits. The method is described in [docs/EVALUATION.md](EVALUATION.md). The evidence kind is derived from both modes: `simulated` if the source run and the replays are simulated, `live` if both are live, and `mixed` otherwise. Mixed is never live evidence and is always non-comparable.
+
+### Trace shape
+
+One investigation is one Sentry trace: an `investigation` span with child spans for source reconstruction, candidate analysis, intervention preparation and attribution calculation, and one `replay execution` span per run. The agent run, model and tool spans created by the existing runtime nest under the replay span. See [docs/SENTRY.md](SENTRY.md).
+
+### Entry points
+
+- `pnpm demo:autopsy`: offline, SIMULATED, its own database.
+- `pnpm lab:replay`: dry run by default. A live run needs `--confirm-live`, an explicit `--max-total-requests`, Gemini and Sentry configuration, a live source run and the same provider and model as the source.
 
 ## Independent verification
 

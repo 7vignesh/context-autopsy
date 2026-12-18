@@ -25,6 +25,7 @@ import {
 } from "@context-autopsy/telemetry";
 import type { LlmConfig } from "@context-autopsy/agent";
 import { defaultDatabasePath } from "@context-autopsy/storage";
+import type { Db } from "@context-autopsy/storage";
 import { liveIssues, parseReplayArgs } from "./lab-replay-preflight.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -81,10 +82,20 @@ copyDatabase(
 );
 if (args.confirmLive && args.outDb === undefined) resultsPath = sourceDbPath;
 
-const cleanup = (): void => rmSync(work, { recursive: true, force: true });
-process.on("exit", cleanup);
-
-let db;
+let db: Db | undefined;
+// On Windows a file cannot be deleted while it is open, so close the database first.
+process.on("exit", () => {
+  try {
+    db?.close();
+  } catch {
+    // Already closed.
+  }
+  try {
+    rmSync(work, { recursive: true, force: true });
+  } catch {
+    // A temporary copy that cannot be removed is harmless.
+  }
+});
 try {
   db = storage.Db.open({ path: resultsPath });
 } catch {

@@ -34,6 +34,17 @@ Dependencies point downward only. Details in `docs/ARCHITECTURE.md`.
 - Every faulty scenario needs a matched clean control, and every scenario needs simulated good and bad behaviors so the verifier is tested both ways.
 - Simulated model output is never a result. Report no failure rate unless it comes from the benchmark runner with repeated real runs.
 
+## Replay and investigations
+
+- Candidate ranking (`suspicion.ts`) never takes a scenario or ground truth. Ground truth is used only by the verifier and, offline, to evaluate attribution accuracy.
+- Replay and investigation code never uses the hidden labels as correction content. Operator-supplied text is the only source for replace and add.
+- A live investigation never retries, never switches provider or model, and never raises the six-request per-run ceiling. Keep the investigation-wide ceiling explicit.
+- `pnpm lab:replay` stays a dry run by default. Credentials are read only for a live run. Nothing may run live from a test, a demo or CI.
+- `pnpm demo:autopsy` stays offline: no `.env`, no Sentry, no credentials, its own `-demo.db` database only. Label all of its output SIMULATED and compute every number from real runs of the pipeline. Never write results into the demo.
+- A change to an interval method, a threshold or an assessment rule must change `STATS_METHOD_VERSION`.
+- Do not edit a migration that has been merged. Add a new one. Finished investigation records are immutable.
+- Reports state the limits of the evidence. Never write that an item "caused" a failure on the strength of a replay.
+
 ## Testing requirements
 
 - Every behavior change ships with Vitest tests in the same change.

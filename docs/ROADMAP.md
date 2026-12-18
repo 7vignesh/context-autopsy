@@ -79,7 +79,16 @@ Acceptance:
 
 Depends on: P4.
 
-Status (in progress, branch eat/p5-counterfactual-replay): P5A is implemented: tool history, historical replay from recorded snapshots (ixedContext), interventions, candidate suspicion, seeded investigation runner and statistics, all tested offline. Not yet done: investigation storage (migration 4), Sentry investigation spans, pnpm demo:autopsy, the opt-in live replay command, and the final documentation pass.
+Status: implemented in pull request 5, pending review. Delivered:
+
+- Tool execution history, persisted and bounded (migration 3).
+- Historical replay from a recorded, hash-checked snapshot (`fixedContext`), with remove, replace and add interventions and fresh baselines.
+- Explainable candidate suspicion that never sees the hidden labels, with manual selection.
+- A seeded, budget-bounded investigation runner, versioned attribution reports (Wilson and Newcombe intervals) and SQLite storage with immutable results and ownership leases (migrations 4 and 5).
+- Investigation traces in Sentry, with allowlisted attributes only.
+- `pnpm demo:autopsy` (offline, SIMULATED) and `pnpm lab:replay` (dry run by default; live needs explicit confirmation).
+
+Not done, by design: no live replay has been run, so there is no measured attribution accuracy. That belongs to P7.
 
 Acceptance:
 
