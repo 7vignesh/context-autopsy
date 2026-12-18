@@ -9,6 +9,7 @@ export {
 } from "./redact.js";
 export type { Scrubber } from "./redact.js";
 export {
+  INVESTIGATION_PHASES,
   LAB_FAMILIES,
   LOG_EVENTS,
   RUN_STAGES,
@@ -17,11 +18,19 @@ export {
   createCaptureTransport,
   getTelemetry,
   initTelemetry,
+  investigationAttributes,
   outcomeAttributes,
   sanitizeEvent,
 } from "./telemetry.js";
 export type {
+  CheckResult,
   ContextStats,
+  EffectAssessment,
+  InterventionKind,
+  InvestigationAttrs,
+  InvestigationContext,
+  InvestigationHandle,
+  InvestigationPhase,
   FaultExposure,
   FlushResult,
   LabFamily,

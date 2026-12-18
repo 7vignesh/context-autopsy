@@ -44,6 +44,9 @@ const oneOf =
 const count: ValueRule = (value) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 const flag: ValueRule = (value) => typeof value === "boolean";
+/** A signed percentage-point effect: finite and within -100 to 100. */
+const signedPercent: ValueRule = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value >= -100 && value <= 100;
 
 const ID = matches(/^[A-Za-z0-9_-]{1,64}$/);
 const NAME = matches(/^[A-Za-z0-9._:/-]{1,100}$/);
@@ -156,7 +159,54 @@ export const ALLOWED_ATTRIBUTES: Readonly<Record<string, ValueRule>> = Object.fr
   "context_autopsy.usage.total_tokens": count,
   "context_autopsy.cost.estimated_usd": count,
   "context_autopsy.cost.kind": oneOf("estimated"),
-  // Metric and log dimensions
+  // Investigations. Aggregates, opaque IDs and fixed labels only: never memory or correction
+  // contents, paths, prompts, patches, tool arguments, hashes or verifier observations.
+  "context_autopsy.investigation.id": matches(/^inv_[0-9a-f-]{36}$/),
+  "context_autopsy.investigation.phase": oneOf(
+    "source_reconstruction",
+    "candidate_analysis",
+    "intervention_preparation",
+    "attribution",
+  ),
+  "context_autopsy.investigation.state": oneOf("completed", "partial", "cancelled"),
+  "context_autopsy.investigation.intervention_type": oneOf("baseline", "remove", "replace", "add"),
+  "context_autopsy.investigation.repetition": count,
+  "context_autopsy.investigation.run_index": count,
+  "context_autopsy.investigation.planned_runs": count,
+  "context_autopsy.investigation.attempted_runs": count,
+  "context_autopsy.investigation.completed_runs": count,
+  "context_autopsy.investigation.conclusive_runs": count,
+  "context_autopsy.investigation.inconclusive_runs": count,
+  "context_autopsy.investigation.infrastructure_errors": count,
+  "context_autopsy.investigation.cancelled_runs": count,
+  "context_autopsy.investigation.conditions": count,
+  "context_autopsy.investigation.candidates": count,
+  "context_autopsy.investigation.candidates_insufficient": flag,
+  "context_autopsy.investigation.comparable": flag,
+  "context_autopsy.investigation.diagnostic": flag,
+  "context_autopsy.investigation.baseline_fidelity": oneOf("passed", "failed", "not_evaluated"),
+  "context_autopsy.investigation.matched_settings": oneOf("passed", "failed", "not_evaluated"),
+  "context_autopsy.investigation.verdict": oneOf("PASS", "FAIL", "INCONCLUSIVE"),
+  "context_autopsy.investigation.outcome_class": oneOf(
+    "verified_pass",
+    "semantic_failure",
+    "incomplete_run",
+    "infrastructure_error",
+  ),
+  "context_autopsy.investigation.effect_pp": signedPercent,
+  "context_autopsy.investigation.operational_effect_pp": signedPercent,
+  "context_autopsy.investigation.assessment": oneOf(
+    "supported_improvement",
+    "supported_decline",
+    "observed_improvement_uncertain",
+    "observed_decline_uncertain",
+    "no_difference_observed",
+    "insufficient_data",
+  ),
+  "context_autopsy.investigation.model_requests": count,
+  "context_autopsy.investigation.input_tokens": count,
+  "context_autopsy.investigation.output_tokens": count,
+  "context_autopsy.investigation.duration_ms": count, // Metric and log dimensions
   status: oneOf("success", "failure"),
   verification: oneOf("passed", "failed", "not_run"),
 });
