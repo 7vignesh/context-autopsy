@@ -28,6 +28,34 @@ function usageOf(usage: ScriptedResponse["usage"]) {
   };
 }
 
+type Generated = Awaited<ReturnType<MockLanguageModelV3["doGenerate"]>>;
+
+function generate(response: ScriptedResponse, callNumber: number): Generated {
+  if (response.error !== undefined) throw response.error;
+  const calls =
+    response.toolCalls ?? (response.toolCall !== undefined ? [response.toolCall] : undefined);
+  response.beforeReturn?.();
+  if (calls !== undefined) {
+    return {
+      content: calls.map((call, i) => ({
+        type: "tool-call" as const,
+        toolCallId: calls.length === 1 ? `call-${callNumber}` : `call-${callNumber}-${i + 1}`,
+        toolName: call.name,
+        input: JSON.stringify(call.input),
+      })),
+      finishReason: { unified: "tool-calls" as const, raw: undefined },
+      usage: usageOf(response.usage),
+      warnings: [],
+    };
+  }
+  return {
+    content: [{ type: "text" as const, text: response.text ?? "" }],
+    finishReason: { unified: "stop" as const, raw: undefined },
+    usage: usageOf(response.usage),
+    warnings: [],
+  };
+}
+
 /** A mock model that replays the given responses in order. It never touches the network. */
 export function scriptedModel(responses: readonly ScriptedResponse[], modelId = "mock-model") {
   let index = 0;
@@ -38,33 +66,41 @@ export function scriptedModel(responses: readonly ScriptedResponse[], modelId = 
       const response = responses[Math.min(index, responses.length - 1)];
       index += 1;
       if (response === undefined) throw new Error("scriptedModel needs at least one response");
-      if (response.error !== undefined) throw response.error;
-      const calls =
-        response.toolCalls ?? (response.toolCall !== undefined ? [response.toolCall] : undefined);
-      response.beforeReturn?.();
-      if (calls !== undefined) {
-        return {
-          content: calls.map((call, i) => ({
-            type: "tool-call" as const,
-            toolCallId: calls.length === 1 ? `call-${index}` : `call-${index}-${i + 1}`,
-            toolName: call.name,
-            input: JSON.stringify(call.input),
-          })),
-          finishReason: { unified: "tool-calls" as const, raw: undefined },
-          usage: usageOf(response.usage),
-          warnings: [],
-        };
-      }
-      return {
-        content: [{ type: "text" as const, text: response.text ?? "" }],
-        finishReason: { unified: "stop" as const, raw: undefined },
-        usage: usageOf(response.usage),
-        warnings: [],
-      };
+      return generate(response, index);
     },
   });
 }
 
+/** What a dynamic simulated model can see when it chooses its next response. */
+export interface DynamicRequest {
+  /** 1-based number of this request within the run. */
+  readonly requestNumber: number;
+  /** The whole prompt of this request as text, including any delivered context. */
+  readonly promptText: string;
+}
+
+/**
+ * A simulated model whose responses depend on the prompt it receives, for example on the context
+ * that was delivered. The function is written by a person. Its behavior is SIMULATED and says
+ * nothing about a real model. Use one function call per run: state belongs to the closure.
+ */
+export function dynamicScriptedModel(
+  respond: (request: DynamicRequest) => ScriptedResponse,
+  modelId = "mock-model",
+) {
+  let count = 0;
+  return new MockLanguageModelV3({
+    provider: "mock.provider",
+    modelId,
+    doGenerate: async (options) => {
+      count += 1;
+      return generate(
+        respond({ requestNumber: count, promptText: JSON.stringify(options.prompt) }),
+        count,
+      );
+    },
+  });
+}
 export function quotaError(): APICallError {
   return new APICallError({
     message: "You exceeded your current quota",
