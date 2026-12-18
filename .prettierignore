@@ -6,3 +6,4 @@ coverage
 benchmarks/results
 benchmarks/fixtures
 benchmarks/scenarios
+benchmarks/configs
