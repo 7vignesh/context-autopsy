@@ -65,3 +65,4 @@ export {
   contextRevisionSchema,
 } from "./schema.js";
 export type { ContextItemInput, ContextItemRevision, SourceType } from "./schema.js";
+export * from "./guard/index.js";

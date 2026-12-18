@@ -31,3 +31,5 @@ export type {
   StoredRun,
   StoredRunStatus,
 } from "./investigation-store.js";
+export { SqliteGuardStore } from "./guard-store.js";
+export type { DecisionDifference, StoredGuardExecution } from "./guard-store.js";

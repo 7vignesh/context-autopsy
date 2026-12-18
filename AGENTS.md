@@ -45,6 +45,14 @@ Dependencies point downward only. Details in `docs/ARCHITECTURE.md`.
 - Do not edit a migration that has been merged. Add a new one. Finished investigation records are immutable.
 - Reports state the limits of the evidence. Never write that an item "caused" a failure on the strength of a replay.
 
+## Context guards
+
+- A guard never reads ground truth, scenario names or hidden labels, and never makes a model call. It only removes or reorders items already selected. It never adds or backfills.
+- Unauthorized-project and content-hash rules are hard boundaries and cannot be overridden.
+- Evidence from simulated, diagnostic, non-comparable, incomplete or unverifiable investigations never justifies an exclusion. Suspicion alone never removes an item.
+- A change to a guard rule, default or threshold must change `GUARD_POLICY_VERSION`. A change to an interval method must change `STATS_METHOD_VERSION`.
+- `pnpm demo:guards` stays offline, uses its own `guards-demo.db`, labels output SIMULATED and hardcodes no result.
+
 ## Testing requirements
 
 - Every behavior change ships with Vitest tests in the same change.

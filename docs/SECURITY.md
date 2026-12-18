@@ -97,6 +97,19 @@ Implemented in P2.
 - **Recovery.** An investigation has an owner and a lease. Only the owner writes, and every write renews the lease. Recovery marks only investigations whose lease has expired, so a second process cannot abandon work another process is doing. Recovery writes records only and never makes a request.
 - Local databases may hold synthetic memory text and snapshots. They are git-ignored, never exported unsanitized and never sent to Sentry.
 
+## Context guard safety
+
+- A guard makes no model call, reads no network and no environment, and has no tool. It sees the delivered text, item metadata and stored replay results.
+- Another namespace and content that does not match its hash are hard boundaries. They are excluded in every mode that runs rules, and an override that names such an item is recorded as rejected and ignored. The enhanced guard builds on the same rules, so no evidence can lift them.
+- A guard can only remove or reorder items that were already selected. It cannot add context, cannot raise a budget and cannot widen retrieval.
+- A guard that fails, returns an invalid decision or skips an item stops the run before any model request. The run does not continue unguarded.
+- A guard never edits, supersedes or deletes a memory. Remediation is advice, anything that would change a memory is marked as needing a person's approval, and no correction text is invented.
+- Stored replay results are re-checked before use: the report must be rebuildable from its rows. Tampered, incomplete, non-comparable, diagnostic, mixed, other-project, other-task or changed-revision evidence is set aside and the reason recorded.
+- Simulated evidence never influences a live run.
+- Guard records hold IDs, reason codes, counts and short explanations, never memory or correction text. Storage rejects a record that carries content. Guard records are immutable and never deleted.
+- Sentry receives counts, percentages and fixed labels only. See [docs/SENTRY.md](SENTRY.md).
+- `pnpm demo:guards` reads no `.env`, ignores credentials in the environment, never initializes Sentry and writes only to its own `-demo.db` file.
+
 ## Reporting vulnerabilities
 
 Open a private security advisory on the GitHub repository. Do not post secrets or exploit details in public issues.

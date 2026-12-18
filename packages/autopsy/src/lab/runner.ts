@@ -1,7 +1,13 @@
+import { createHash } from "node:crypto";
 import { traceExposure } from "@context-autopsy/context";
 import type { AssemblySnapshot } from "@context-autopsy/context";
 import { Workspace, runAgentTask } from "@context-autopsy/agent";
-import type { AgentExecutionResult, AgentModel, FixtureVerification } from "@context-autopsy/agent";
+import type {
+  AgentExecutionResult,
+  AgentModel,
+  FixtureVerification,
+  GuardOptions,
+} from "@context-autopsy/agent";
 import {
   ContextRepository,
   Db,
@@ -41,6 +47,16 @@ export interface RunScenarioOptions {
    * IDs are then neither tracked nor stored: a replay never sees them.
    */
   readonly fixedContext?: { readonly snapshot: AssemblySnapshot };
+  /**
+   * Run a context guard on the retrieved context. The guard sees the delivered text and item
+   * metadata, never the scenario or its ground truth. The run mode decides which kind of replay
+   * evidence the guard may use. Cannot be combined with `fixedContext`.
+   */
+  readonly guard?: {
+    readonly guard: GuardOptions["guard"];
+    readonly taskScopes?: readonly string[];
+    readonly now?: Date;
+  };
   readonly runId?: string;
   readonly conversationId?: string;
   readonly signal?: AbortSignal;
@@ -136,6 +152,19 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
             },
           }),
       provenance,
+      ...(options.guard !== undefined
+        ? {
+            guard: {
+              guard: options.guard.guard,
+              executionMode: options.mode,
+              taskHash: createHash("sha256").update(scenario.task.instructions).digest("hex"),
+              ...(options.guard.taskScopes !== undefined
+                ? { taskScopes: options.guard.taskScopes }
+                : {}),
+              ...(options.guard.now !== undefined ? { now: options.guard.now } : {}),
+            },
+          }
+        : {}),
       ...(options.fixedContext === undefined
         ? { trackRevisionIds: scenario.groundTruth.faultyRevisionIds }
         : {}),

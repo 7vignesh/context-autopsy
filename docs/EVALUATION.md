@@ -162,7 +162,7 @@ Everything produced by `pnpm demo:autopsy` and by the offline tests is **simulat
 
 1. `pnpm lab:replay --list` shows recorded runs, read from a consistent snapshot of the database.
 2. `pnpm lab:replay --run <id> --candidate <revision> --repetitions N --seed S --max-total-requests M` is a **dry run**. It reads no credentials, makes no network request and sends no Sentry event. It prints the source verdict, whether the source is diagnostic, comparability, the planned runs, the effective budgets and the maximum number of model requests the plan could use. It rejects invalid plans and plans the ceiling cannot afford.
-3. The same command with `--confirm-live` runs it. It additionally requires: an explicit `--max-total-requests`, Gemini credentials, `SENTRY_DSN`, a live source run, the same provider and model as the source, and an explicit candidate for remove and replace. Configured output-token or timeout limits that are stricter than the source run `--out-db <new file>` first writes a consistent snapshot of the source database to that new file (SQLite `VACUUM INTO`, which includes committed changes still in the write-ahead log) and writes the results there, leaving the source database alone. It never overwrites an existing file and never copies a database onto itself. Without `--out-db` a live run writes into the source database. The dry run prints the exact live command, with every option that shaped the plan, quoted for PowerShell, bash and Git Bash.
+3. The same command with `--confirm-live` runs it. It additionally requires: an explicit `--max-total-requests`, Gemini credentials, `SENTRY_DSN`, a live source run, the same provider and model as the source, and an explicit candidate for remove and replace. Configured output-token or timeout limits that are stricter than the source run's make a live run refuse, because the replays would not be comparable. Looser limits are ignored: a replay never gets more than the source run had. `--out-db <new file>` first writes a consistent snapshot of the source database to that new file (SQLite `VACUUM INTO`, which includes committed changes still in the write-ahead log) and writes the results there, leaving the source database alone. It never overwrites an existing file and never copies a database onto itself. Without `--out-db` a live run writes into the source database. The dry run prints the exact live command, with every option that shaped the plan, quoted for PowerShell, bash and Git Bash.
 4. A run never uses more than the source run's request budget, which is at most six. A run starts only if the requests left under the investigation ceiling cover that per-run maximum. A quota, rate-limit or authentication failure stops the investigation. Nothing is retried and no other provider is used.
 
 The most requests a plan can use is `conditions x N x per-run maximum`, where the per-run maximum is the source run's request budget (at most six):
@@ -179,6 +179,38 @@ A run that finishes normally usually needs fewer requests (the simulated runs us
 ### The P4 pilot and replay
 
 The only live run so far is the P4 pilot recorded above: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one.
+
+## Context guards (P6)
+
+P6 builds protection. It does not measure how well the protection works on real models. That measurement is P7.
+
+### What was tested, and how
+
+All tests are offline and deterministic. They check properties of the guards, not their accuracy:
+
+- **No-op fidelity.** On a clean context every mode delivers the unguarded payload byte for byte, and the guard record says the payload did not change.
+- **Preservation.** Items a guard does not touch keep their text and order. A removal is never backfilled. The payload and item limits still hold. A guard that removes all optional context says so.
+- **Rules.** Each rule, including the exact boundaries of validity windows, supersession, duplicates, inconsistent metadata, the namespace boundary and the hash check, and the fact that an override can lift a soft rule but never a security boundary.
+- **Evidence handling.** Every reason a stored result is set aside, evidence for one intervention type never standing in for another, repeated and conflicting investigations, a changed revision, a tampered report, simulated versus live evidence, a different project or task, small samples and the multiple-comparison correction.
+- **Negative tests for over-filtering.** Contradictory pairs with no decisive evidence are delivered and flagged. Equal evidence against both sides keeps both. One investigation never excludes anything. Suspicion, age and recency alone never exclude anything.
+- **No benchmark knowledge.** The guard sources contain no reference to ground truth, scenario names or planted faults, and the same input gives the same decisions whatever the scenario labels say.
+- **Pipeline.** Real runs through the existing runtime and verifier, including a guarded run that is then replayed (the replay reconstructs what was delivered), concurrent guarded runs, cancellation before the guard and fail-closed behavior.
+
+### What the demonstration shows
+
+`pnpm demo:guards` runs the same task and context under NoGuard, BasicGuard and EnhancedGuard for eight situations: a superseded memory, an expired memory, cross-project contamination (the real laboratory scenario), a contradiction with no evidence, the same contradiction settled by repeated stored investigations, evidence that only supports replacement, insufficient evidence and a clean context. The replay history is produced by the real P5 pipeline in the demo's own database. The model is SIMULATED: a seeded random program swayed by the statements in its context. The few runs per cell show what happened in those runs. They are not rates, and they say nothing about how often a guard helps a real model. The demonstration also prints guard overhead measured on this machine. Those numbers are measurements of synthetic four-item contexts, not targets.
+
+### Independence of historical evidence
+
+"Repeated" means distinct independent experiments, not repeated records. EnhancedGuard counts each independent unit once per revision and intervention type. Results that share an investigation ID are one unit, however many conditions or records they contain. Simulated investigations that repeat one deterministic experiment (same source run and snapshot, fixture, task, seed, repetitions, budgets, target and intervention) share an experiment key and are one unit, even with different investigation IDs. If one unit's results disagree, the unit counts as `conflicting`, so duplication never adds strength and never hides a contradiction. Live investigations with the same seed are separate samples and are not merged by the key.
+
+### Demonstration seeds
+
+The default seed of `pnpm demo:guards` (1) is illustrative. It was chosen after exploratory runs of seeds 1 to 7, to show the mechanism. Other seeds give other outcomes: for seeds 3 and 7 the repeated-evidence scenario ends in `evidence_conflicting` and the guard keeps the item. Those outcomes are unchanged and the simulated model was not tuned. Demonstration seeds are never benchmark seeds, and no benchmark result may come from `demo:guards`.
+
+### What remains for P7
+
+Accuracy of each guard against the hidden labels, over all scenario families with real models and repeated runs; false-positive rates on clean controls; the cost of a guard in context removed; and whether guarded runs verify more often than unguarded ones, with intervals. Until then this repository makes no claim about real-world protection.
 
 ## Reproducibility requirements
 

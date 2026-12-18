@@ -48,6 +48,7 @@ export type {
   AgentTask,
   AgentTaskOptions,
   FixtureVerification,
+  GuardOptions,
   VerificationDetail,
 } from "./runtime.js";
 export { promptContainsText } from "./runner.js";

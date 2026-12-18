@@ -212,9 +212,18 @@ describe("migration 4", () => {
     expect(new SqliteInvestigationStore(db).get(ID)!.state).toBe("completed");
   });
 
-  it("does not change the checksums of earlier migrations", () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
-    expect(checksum(MIGRATIONS[4]!)).toMatch(/^[0-9a-f]{64}$/);
+  it("never changes a merged migration: the checksums of versions 1 to 6 are pinned", () => {
+    const pinned: Record<number, string> = {
+      1: "6d7adc1fe1538c1f502b87ca6b9e7cff76b007a8f2826c9c309a852af6fa617a",
+      2: "a1bdd43a1fa2bc5652be1dcae7cbc72434111f7e854095c09706fb1db14f4d1e",
+      3: "b5fb7d7879b798a8e32d5275d8f4a5b66eaabfc01236a3d242831abb2a6a6647",
+      4: "34c24965d05b73275b333cfbcb6e8e3f03ed9988ffcd820356cc36ed6a494876",
+      5: "75831e1d388fe61841387c12900c3befe1b4f8a5dd613502c3075105c71130c0",
+      6: "3720e3f1f0287b0e9d39d6ba0a3635f2b258710ff945a174115f57d53d518bf2",
+    };
+    expect(MIGRATIONS.map((m) => m.version).slice(0, 5)).toEqual([1, 2, 3, 4, 5]);
+    for (const [version, hash] of Object.entries(pinned))
+      expect(checksum(MIGRATIONS[Number(version) - 1]!)).toBe(hash);
   });
 });
 

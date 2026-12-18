@@ -100,6 +100,9 @@ Acceptance:
 
 Depends on: P5.
 
+Status: implemented in pull request 6, pending review. Delivered: a typed guard interface with NoGuard, BasicGuard and EnhancedGuard; a versioned, validated policy with a configuration hash; guards applied after assembly without backfill and with byte-identical no-op payloads; evidence-aware protection from stored P5 investigations with intervention-specific, corrected, repeated and integrity-checked evidence; a deterministic advisory remediation engine; guard persistence (migration 6); guard spans and allowlisted attributes in Sentry; `pnpm demo:guards`.
+
+Not done, by design: no real-model evaluation of any guard, so no measured accuracy, false-positive rate or benefit. That is P7.
 Acceptance:
 
 - Basic and enhanced guards behind one interface.

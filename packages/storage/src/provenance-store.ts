@@ -7,10 +7,12 @@ import type {
   RetrievalResult,
   RunFinish,
   RunRecord,
+  GuardExecutionRecord,
   ToolExecutionRow,
 } from "@context-autopsy/context";
 import { ContextError } from "@context-autopsy/context";
 import type { Db, Row } from "./database.js";
+import { SqliteGuardStore } from "./guard-store.js";
 
 function parseJson<T>(value: unknown, what: string): T {
   try {
@@ -251,6 +253,10 @@ export class SqliteProvenanceStore implements ProvenanceStore {
         t.requestId,
       ],
     );
+  }
+
+  recordGuardExecution(record: GuardExecutionRecord): void {
+    new SqliteGuardStore(this.db).record(record);
   }
 
   recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void {

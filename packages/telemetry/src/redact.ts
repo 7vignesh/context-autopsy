@@ -44,6 +44,9 @@ const oneOf =
 const count: ValueRule = (value) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 const flag: ValueRule = (value) => typeof value === "boolean";
+/** A percentage from 0 to 100. */
+const percent: ValueRule = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 /** A signed percentage-point effect: finite and within -100 to 100. */
 const signedPercent: ValueRule = (value) =>
   typeof value === "number" && Number.isFinite(value) && value >= -100 && value <= 100;
@@ -159,6 +162,24 @@ export const ALLOWED_ATTRIBUTES: Readonly<Record<string, ValueRule>> = Object.fr
   "context_autopsy.usage.total_tokens": count,
   "context_autopsy.cost.estimated_usd": count,
   "context_autopsy.cost.kind": oneOf("estimated"),
+  // Context guards. Counts, percentages and fixed labels only: never memory text, revision IDs,
+  // correction text, prompts, paths or evidence.
+  "context_autopsy.guard.mode": oneOf("none", "basic", "enhanced"),
+  "context_autopsy.guard.policy_version": matches(/^[a-z0-9][a-z0-9._@-]{0,39}$/),
+  "context_autopsy.guard.items_evaluated": count,
+  "context_autopsy.guard.allowed": count,
+  "context_autopsy.guard.warned": count,
+  "context_autopsy.guard.demoted": count,
+  "context_autopsy.guard.excluded": count,
+  "context_autopsy.guard.upstream_excluded": count,
+  "context_autopsy.guard.conflicts": count,
+  "context_autopsy.guard.ambiguities": count,
+  "context_autopsy.guard.evidence_available": flag,
+  "context_autopsy.guard.evidence_records": count,
+  "context_autopsy.guard.payload_reduction_pct": percent,
+  "context_autopsy.guard.payload_changed": flag,
+  "context_autopsy.guard.latency_ms": count,
+  "context_autopsy.guard.recommendations": count,
   // Investigations. Aggregates, opaque IDs and fixed labels only: never memory or correction
   // contents, paths, prompts, patches, tool arguments, hashes or verifier observations.
   "context_autopsy.investigation.id": matches(/^inv_[0-9a-f-]{36}$/),
