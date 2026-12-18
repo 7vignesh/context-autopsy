@@ -376,6 +376,92 @@ WHEN NEW.replay_run_id IS NOT NULL AND NEW.replay_run_id = (SELECT source_run_id
 BEGIN SELECT RAISE(ABORT, 'the source run cannot be a replay run'); END;
 `,
   },
+  {
+    version: 6,
+    name: "context-guards",
+    sql: `
+-- One row per guarded run. A run that was not guarded has no row, so guarded and unguarded runs
+-- stay distinguishable and nothing is invented for runs from before guards existed.
+CREATE TABLE guard_executions (
+  execution_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(run_id),
+  mode TEXT NOT NULL CHECK (mode IN ('none','basic','enhanced')),
+  execution_mode TEXT NOT NULL CHECK (execution_mode IN ('live','simulated')),
+  policy_name TEXT NOT NULL,
+  policy_version TEXT NOT NULL,
+  config_hash TEXT NOT NULL CHECK (length(config_hash) = 64),
+  config_json TEXT NOT NULL,
+  retrieval_id TEXT REFERENCES retrievals(retrieval_id),
+  input_snapshot_id TEXT NOT NULL REFERENCES assembly_snapshots(snapshot_id),
+  input_payload_hash TEXT,
+  output_snapshot_id TEXT NOT NULL REFERENCES assembly_snapshots(snapshot_id),
+  output_payload_hash TEXT,
+  payload_changed INTEGER NOT NULL CHECK (payload_changed IN (0, 1)),
+  retrieved INTEGER NOT NULL CHECK (retrieved >= 0),
+  evaluated INTEGER NOT NULL CHECK (evaluated >= 0),
+  allowed INTEGER NOT NULL CHECK (allowed >= 0),
+  warned INTEGER NOT NULL CHECK (warned >= 0),
+  demoted INTEGER NOT NULL CHECK (demoted >= 0),
+  excluded INTEGER NOT NULL CHECK (excluded >= 0),
+  upstream_excluded INTEGER NOT NULL CHECK (upstream_excluded >= 0),
+  conflicts INTEGER NOT NULL CHECK (conflicts >= 0),
+  ambiguities INTEGER NOT NULL CHECK (ambiguities >= 0),
+  evidence_records INTEGER NOT NULL CHECK (evidence_records >= 0),
+  evidence_used INTEGER NOT NULL CHECK (evidence_used >= 0),
+  evidence_rejected INTEGER NOT NULL CHECK (evidence_rejected >= 0),
+  original_chars INTEGER NOT NULL CHECK (original_chars >= 0),
+  final_chars INTEGER NOT NULL CHECK (final_chars >= 0),
+  reduction_pct REAL NOT NULL CHECK (reduction_pct >= 0 AND reduction_pct <= 100),
+  all_context_excluded INTEGER NOT NULL CHECK (all_context_excluded IN (0, 1)),
+  latency_ms REAL NOT NULL CHECK (latency_ms >= 0),
+  recommendations INTEGER NOT NULL CHECK (recommendations >= 0),
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_guard_executions_input ON guard_executions(input_payload_hash);
+
+CREATE TABLE guard_decisions (
+  execution_id TEXT NOT NULL REFERENCES guard_executions(execution_id),
+  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+  revision_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('retrieval','assembly','guard')),
+  action TEXT NOT NULL CHECK (action IN ('allow','warn','demote','exclude')),
+  reason_code TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  policy_version TEXT NOT NULL,
+  original_position INTEGER,
+  final_position INTEGER,
+  override_used INTEGER NOT NULL CHECK (override_used IN (0, 1)),
+  override_rejected INTEGER NOT NULL CHECK (override_rejected IN (0, 1)),
+  evidence_json TEXT NOT NULL,
+  PRIMARY KEY (execution_id, ordinal),
+  UNIQUE (execution_id, revision_id)
+) STRICT;
+
+CREATE TABLE guard_recommendations (
+  execution_id TEXT NOT NULL REFERENCES guard_executions(execution_id),
+  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+  type TEXT NOT NULL,
+  requires_approval INTEGER NOT NULL CHECK (requires_approval IN (0, 1)),
+  revision_ids_json TEXT NOT NULL,
+  body_json TEXT NOT NULL,
+  PRIMARY KEY (execution_id, ordinal)
+) STRICT;
+
+CREATE TRIGGER guard_executions_immutable BEFORE UPDATE ON guard_executions
+BEGIN SELECT RAISE(ABORT, 'guard executions are immutable'); END;
+CREATE TRIGGER guard_executions_no_delete BEFORE DELETE ON guard_executions
+BEGIN SELECT RAISE(ABORT, 'guard executions are never deleted'); END;
+CREATE TRIGGER guard_decisions_immutable BEFORE UPDATE ON guard_decisions
+BEGIN SELECT RAISE(ABORT, 'guard decisions are immutable'); END;
+CREATE TRIGGER guard_decisions_no_delete BEFORE DELETE ON guard_decisions
+BEGIN SELECT RAISE(ABORT, 'guard decisions are never deleted'); END;
+CREATE TRIGGER guard_recommendations_immutable BEFORE UPDATE ON guard_recommendations
+BEGIN SELECT RAISE(ABORT, 'guard recommendations are immutable'); END;
+CREATE TRIGGER guard_recommendations_no_delete BEFORE DELETE ON guard_recommendations
+BEGIN SELECT RAISE(ABORT, 'guard recommendations are never deleted'); END;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

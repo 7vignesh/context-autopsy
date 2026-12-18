@@ -1,4 +1,5 @@
 import type { AssemblySnapshot } from "./assembly.js";
+import type { GuardExecutionRecord } from "./guard/types.js";
 import type { RetrievalResult } from "./retrieval.js";
 
 export interface RunRecord {
@@ -92,4 +93,9 @@ export interface ProvenanceStore {
   transitionRequest(transition: RequestTransition): void;
   /** Stores the tool history of a run. Rows are exactly what happened: nothing is invented. */
   recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void;
+  /**
+   * Stores what a context guard decided for a run. Absent for stores that predate guards. A run
+   * that was not guarded has no record, and none is ever made up for it.
+   */
+  recordGuardExecution?(record: GuardExecutionRecord): void;
 }
