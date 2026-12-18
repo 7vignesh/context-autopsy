@@ -13,9 +13,13 @@ export {
 } from "./demo.js";
 export type { DemoExport, DemoInvestigation, DemoOptions, DemoSummary } from "./demo.js";
 export {
+  AUDIT_PROFILE,
+  IDENTIFIER_PROFILE,
   PULL,
   QUOTA_FAILURE_RATE,
   badProbability,
   createQuotaExhaustedModel,
   createStochasticModel,
 } from "./stochastic-model.js";
+export { GUARD_DEMO_DB_NAME, inspectGuardDemo, runGuardDemo } from "./guards-demo.js";
+export type { GuardDemoExport, GuardDemoOptions, GuardDemoSummary } from "./guards-demo.js";

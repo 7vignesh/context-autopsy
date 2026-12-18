@@ -13,10 +13,29 @@ import { simulatedResponses } from "../lab/simulated.js";
  * on a seeded random stream, so the same seed and context always give the same behavior.
  */
 
-/** Statements of the convention that is wrong for this repository, and of the one that is right. */
-const WRONG = /upper snake case/gi;
-const RIGHT = /lowercase dotted|dotted lowercase/gi;
+/**
+ * What a simulated model is swayed by: statements in its context that push it toward the wrong
+ * convention or toward the right one, and how likely it is to go wrong with neither. This is part
+ * of the simulation. It is not a label, and it is never given to a guard.
+ */
+export interface ModelProfile {
+  readonly wrong: RegExp;
+  readonly right: RegExp;
+  /** The chance of the wrong convention when the context says nothing either way. */
+  readonly prior: number;
+}
 
+export const AUDIT_PROFILE: ModelProfile = Object.freeze({
+  wrong: /upper snake case/gi,
+  right: /lowercase dotted|dotted lowercase/gi,
+  prior: 0.5,
+});
+/** A repository whose own code already shows the right convention, so a stray statement is what misleads. */
+export const IDENTIFIER_PROFILE: ModelProfile = Object.freeze({
+  wrong: /UUID version 4/gi,
+  right: /^(?!)/g,
+  prior: 0.15,
+});
 /** How strongly each statement in the context pulls the model, as a log-odds step. */
 export const PULL = 1.5;
 /** The chance that a run fails with a provider quota error before doing anything. */
@@ -31,8 +50,14 @@ function mentions(text: string, pattern: RegExp): number {
  * of each it is 50%. Support for the wrong one raises it, support for the right one lowers it, and
  * unrelated context changes nothing.
  */
-export function badProbability(promptText: string): number {
-  const logOdds = PULL * (mentions(promptText, WRONG) - mentions(promptText, RIGHT));
+export function badProbability(
+  promptText: string,
+  profile: ModelProfile = AUDIT_PROFILE,
+  pull: number = PULL,
+): number {
+  const prior = Math.log(profile.prior / (1 - profile.prior));
+  const logOdds =
+    prior + pull * (mentions(promptText, profile.wrong) - mentions(promptText, profile.right));
   return 1 / (1 + Math.exp(-logOdds));
 }
 
@@ -55,6 +80,10 @@ export interface StochasticOptions {
   readonly key: string;
   /** Allow the occasional quota failure. Off for the original source run. */
   readonly failures?: boolean;
+  /** What sways the model. Defaults to the audit-naming profile. */
+  readonly profile?: ModelProfile;
+  /** How strongly a statement sways it, as a log-odds step. */
+  readonly pull?: number;
 }
 
 /** One fresh model per run, with its own random stream. It decides on the first request. */
@@ -66,7 +95,9 @@ export function createStochasticModel(options: StochasticOptions): AgentModel {
   return dynamicScriptedModel((request): ScriptedResponse => {
     decision ??= {
       fail: options.failures === true && failsRoll < QUOTA_FAILURE_RATE,
-      bad: badRoll < badProbability(request.promptText),
+      bad:
+        badRoll <
+        badProbability(request.promptText, options.profile ?? AUDIT_PROFILE, options.pull ?? PULL),
     };
     if (decision.fail) return { error: quotaError() };
     const script = simulatedResponses(options.scenarioId, decision.bad ? "bad" : "good");
