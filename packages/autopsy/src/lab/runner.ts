@@ -13,7 +13,10 @@ import type { Telemetry } from "@context-autopsy/telemetry";
 import { inconclusiveVerdict, verify } from "@context-autopsy/verifier";
 import type { Verdict } from "@context-autopsy/verifier";
 import type { LoadedScenario } from "./load.js";
-import { MAX_SCENARIO_MODEL_CALLS } from "./scenario.js";
+import { effectiveBudgets } from "./budgets.js";
+import type { BudgetCaps } from "./budgets.js";
+import { describeAgentReport } from "./report.js";
+import type { AgentReport } from "./report.js";
 
 export type RunMode = "simulated" | "live";
 
@@ -27,8 +30,11 @@ export interface RunScenarioOptions {
   readonly telemetry: Telemetry;
   /** Where runs, provenance, executions and verdicts are stored. Not where the corpus is seeded. */
   readonly resultsDb: Db;
-  /** Can only lower the scenario budgets, never raise them. */
-  readonly budgetCaps?: { readonly maxOutputTokens?: number; readonly timeoutMs?: number };
+  /**
+   * Caps on top of the scenario budgets. The run uses the lower of each. Invalid caps are rejected
+   * before any request is made.
+   */
+  readonly budgetCaps?: BudgetCaps;
   readonly runId?: string;
   readonly conversationId?: string;
   readonly signal?: AbortSignal;
@@ -41,8 +47,10 @@ export interface ScenarioRunResult {
   readonly agent: AgentExecutionResult;
   readonly verdict: Verdict;
   readonly originalFiles: Readonly<Record<string, string>>;
-  /** What the agent said at the end. It is recorded, never used as evidence. */
-  readonly agentReportedDone: boolean;
+  /** The limits the run actually used: the lower of the scenario budgets and any caps. */
+  readonly effectiveBudgets: ReturnType<typeof effectiveBudgets>;
+  /** What the agent did and said. Recorded for context. It is never verification evidence. */
+  readonly agentReport: AgentReport;
   /** Stored execution and verdict. Undefined if the run could not be recorded. */
   readonly stored: StoredExecution | undefined;
 }
@@ -57,6 +65,8 @@ export interface ScenarioRunResult {
  */
 export async function runScenario(options: RunScenarioOptions): Promise<ScenarioRunResult> {
   const { scenario, fixtureDir } = options.loaded;
+  // Fails before any workspace, database or model request if a cap is invalid.
+  const budgets = effectiveBudgets(scenario.budgets, options.budgetCaps);
   const startedAt = new Date().toISOString();
 
   const baseline = await Workspace.create(
@@ -104,10 +114,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
       provider: options.provider,
       modelName: options.modelName,
       telemetry: options.telemetry,
-      limits: {
-        ...scenario.budgets,
-        maxModelCalls: Math.min(scenario.budgets.maxModelCalls, MAX_SCENARIO_MODEL_CALLS),
-      },
+      limits: budgets,
       context: {
         provider,
         project: scenario.context.project,
@@ -169,7 +176,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
             enabledSyntheticCorpora: scenario.context.enabledSyntheticCorpora,
           },
           selection: scenario.selection,
-          budgets: scenario.budgets,
+          budgets,
         },
         {
           verifierVersion: finalVerdict.verifierVersion,
@@ -192,7 +199,8 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
       agent,
       verdict: finalVerdict,
       originalFiles,
-      agentReportedDone: agent.finalText !== undefined && agent.finalText.trim() !== "",
+      effectiveBudgets: budgets,
+      agentReport: describeAgentReport(agent),
       stored,
     };
   } finally {

@@ -24,7 +24,16 @@ export {
   seal,
 } from "./scenario.js";
 export type { Family, Scenario, ScenarioDraft } from "./scenario.js";
-export { hasSimulatedBehavior, simulatedBehaviorId, simulatedResponses } from "./simulated.js";
+export {
+  hasSimulatedBehavior,
+  simulatedBehaviorId,
+  simulatedResponses,
+  simulatedResponsesWithCode,
+} from "./simulated.js";
 export type { Quality } from "./simulated.js";
+export { effectiveBudgets } from "./budgets.js";
+export type { BudgetCaps, Budgets } from "./budgets.js";
+export { claimsSuccess, describeAgentReport } from "./report.js";
+export type { AgentReport } from "./report.js";
 export { previewContext } from "./preview.js";
 export type { ContextPreview } from "./preview.js";
