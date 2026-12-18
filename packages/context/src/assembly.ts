@@ -50,9 +50,12 @@ export interface IncludedEntry {
   readonly revisionId: string;
   readonly contentHash: string;
   readonly sourceType: SourceType;
+  /** 0 for an item that was supplied by an intervention and never retrieved. */
   readonly retrievalRank: number;
   readonly score: number;
   readonly chars: number;
+  /** Absent for ordinary retrieved items. */
+  readonly origin?: "intervention";
 }
 
 export interface ExcludedEntry {
