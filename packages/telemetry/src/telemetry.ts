@@ -527,70 +527,73 @@ function createTelemetry(config: TelemetryConfig): Telemetry {
     const id = context.investigationId;
     if (!INVESTIGATION_ID_PATTERN.test(id)) throw new Error("investigationId must be inv_<uuid>");
     const startedAt = performance.now();
-    return Sentry.startSpan(
-      {
-        name: "investigation",
-        op: "context_autopsy.investigation",
-        attributes: { "context_autopsy.investigation.id": id },
-      },
-      async (span) => {
-        const handle: InvestigationHandle = {
-          investigationId: id,
-          ...(enabled ? { traceId: span.spanContext().traceId } : {}),
-          phase: (phase, run, describe) => {
-            if (!(INVESTIGATION_PHASES as readonly string[]).includes(phase))
-              throw new Error("Unsupported investigation phase");
-            return Sentry.startSpan(
-              {
-                name: PHASE_NAMES[phase],
-                op: `context_autopsy.investigation.${phase.replaceAll("_", "-")}`,
-                attributes: {
-                  "context_autopsy.investigation.id": id,
-                  "context_autopsy.investigation.phase": phase,
+    // A fresh isolation scope gives each investigation its own trace, like each agent run.
+    return Sentry.withIsolationScope(() =>
+      Sentry.startSpan(
+        {
+          name: "investigation",
+          op: "context_autopsy.investigation",
+          attributes: { "context_autopsy.investigation.id": id },
+        },
+        async (span) => {
+          const handle: InvestigationHandle = {
+            investigationId: id,
+            ...(enabled ? { traceId: span.spanContext().traceId } : {}),
+            phase: (phase, run, describe) => {
+              if (!(INVESTIGATION_PHASES as readonly string[]).includes(phase))
+                throw new Error("Unsupported investigation phase");
+              return Sentry.startSpan(
+                {
+                  name: PHASE_NAMES[phase],
+                  op: `context_autopsy.investigation.${phase.replaceAll("_", "-")}`,
+                  attributes: {
+                    "context_autopsy.investigation.id": id,
+                    "context_autopsy.investigation.phase": phase,
+                  },
                 },
-              },
-              async (child) => {
-                const result = await run();
-                if (describe !== undefined)
-                  child.setAttributes(investigationAttributes(describe(result)));
-                return result;
-              },
-            );
-          },
-          replay: (info, run, describe) => {
-            const started = performance.now();
-            return Sentry.startSpan(
-              {
-                name: "replay execution",
-                op: "context_autopsy.replay",
-                attributes: {
-                  "context_autopsy.investigation.id": id,
-                  ...investigationAttributes(info),
+                async (child) => {
+                  const result = await run();
+                  if (describe !== undefined)
+                    child.setAttributes(investigationAttributes(describe(result)));
+                  return result;
                 },
-              },
-              async (child) => {
-                const result = await run();
-                child.setAttributes({
-                  ...(describe !== undefined ? investigationAttributes(describe(result)) : {}),
-                  "context_autopsy.investigation.duration_ms": Math.round(
-                    performance.now() - started,
-                  ),
-                });
-                return result;
-              },
-            );
-          },
-          recordOutcome(outcome) {
-            span.setAttributes({
-              ...investigationAttributes(outcome),
-              "context_autopsy.investigation.duration_ms": Math.round(
-                performance.now() - startedAt,
-              ),
-            });
-          },
-        };
-        return fn(handle);
-      },
+              );
+            },
+            replay: (info, run, describe) => {
+              const started = performance.now();
+              return Sentry.startSpan(
+                {
+                  name: "replay execution",
+                  op: "context_autopsy.replay",
+                  attributes: {
+                    "context_autopsy.investigation.id": id,
+                    ...investigationAttributes(info),
+                  },
+                },
+                async (child) => {
+                  const result = await run();
+                  child.setAttributes({
+                    ...(describe !== undefined ? investigationAttributes(describe(result)) : {}),
+                    "context_autopsy.investigation.duration_ms": Math.round(
+                      performance.now() - started,
+                    ),
+                  });
+                  return result;
+                },
+              );
+            },
+            recordOutcome(outcome) {
+              span.setAttributes({
+                ...investigationAttributes(outcome),
+                "context_autopsy.investigation.duration_ms": Math.round(
+                  performance.now() - startedAt,
+                ),
+              });
+            },
+          };
+          return fn(handle);
+        },
+      ),
     );
   }
   return {
