@@ -5,7 +5,7 @@ import { initTelemetry } from "@context-autopsy/telemetry";
 import { effectiveBudgets } from "../lab/budgets.js";
 import type { LoadedScenario } from "../lab/load.js";
 import { runScenario } from "../lab/runner.js";
-import type { ScenarioRunResult } from "../lab/runner.js";
+import type { RunMode, ScenarioRunResult } from "../lab/runner.js";
 import { simulatedResponses } from "../lab/simulated.js";
 import { scenarioById, tempParent } from "../lab/test-support.js";
 import { loadHistoricalSource } from "./source.js";
@@ -46,6 +46,7 @@ export async function makeSource(
   script?: ScriptedResponse[],
   loaded: LoadedScenario = scenarioById(SCENARIO_ID),
   existingDb?: Db,
+  mode: RunMode = "simulated",
 ): Promise<SourceFixture> {
   const db = existingDb ?? Db.open({ path: ":memory:" });
   const run = await runScenario({
@@ -53,12 +54,12 @@ export async function makeSource(
     model: scriptedModel(script ?? simulatedResponses(loaded.scenario.id, "bad")),
     provider: PROVIDER,
     modelName: MODEL,
-    mode: "simulated",
+    mode,
     telemetry,
     resultsDb: db,
     tempParent: await tempParent(),
   });
-  const target = targetFor(loaded);
+  const target = { ...targetFor(loaded), mode };
   const loadedSource = loadHistoricalSource({
     resultsDb: db,
     loaded,

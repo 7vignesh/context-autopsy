@@ -24,7 +24,13 @@ export type { SmokeOptions, SmokeSummary, SmokeVerification } from "./smoke.js";
 export { estimateCostUsd, normalizeUsage, sumUsage } from "./usage.js";
 export type { NormalizedUsage, PriceTable, RawUsage } from "./usage.js";
 export { DEMO_FIXTURE_DIR, DEMO_TASK_INSTRUCTIONS } from "./demo.js";
-export { dynamicScriptedModel, quotaError, scriptedModel } from "./simulated-model.js";
+export {
+  authenticationError,
+  dynamicScriptedModel,
+  quotaError,
+  rateLimitError,
+  scriptedModel,
+} from "./simulated-model.js";
 export type { DynamicRequest, ScriptedResponse } from "./simulated-model.js";
 export type { StopReason, ToolExecutionRecord } from "./history.js";
 export {

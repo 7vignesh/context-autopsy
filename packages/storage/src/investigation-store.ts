@@ -16,7 +16,8 @@ export type StoredRunStatus =
   | "skipped_budget"
   | "skipped_cancelled"
   | "interrupted"
-  | "skipped_interrupted";
+  | "skipped_interrupted"
+  | "skipped_provider_failure";
 export type StoredInvestigationState =
   "running" | "completed" | "partial" | "cancelled" | "abandoned";
 export type FinalInvestigationState = "completed" | "partial" | "cancelled";
@@ -32,6 +33,7 @@ const RUN_STATUSES: readonly StoredRunStatus[] = [
   "skipped_cancelled",
   "interrupted",
   "skipped_interrupted",
+  "skipped_provider_failure",
 ];
 const TRANSITIONS: Record<string, readonly StoredRunStatus[]> = {
   planned: [
@@ -40,6 +42,7 @@ const TRANSITIONS: Record<string, readonly StoredRunStatus[]> = {
     "skipped_budget",
     "skipped_cancelled",
     "skipped_interrupted",
+    "skipped_provider_failure",
   ],
   running: ["completed", "cancelled", "failed_to_run", "interrupted"],
 };
@@ -185,6 +188,27 @@ export interface AbandonedInvestigation {
   readonly runsNotStarted: number;
 }
 
+export interface RecoveryResult {
+  /** Investigations whose owner stopped renewing its lease, now marked abandoned. */
+  readonly recovered: readonly AbandonedInvestigation[];
+  /** Investigations left alone because another process still holds a live lease. */
+  readonly skipped: readonly {
+    readonly investigationId: string;
+    readonly reason: "lease_active";
+    readonly leaseExpiresAt: string;
+  }[];
+}
+
+export interface StoreOptions {
+  /** Identifies this process as the owner of the investigations it begins. Random by default. */
+  readonly ownerId?: string;
+  /** How long a lease lasts without a heartbeat. Every write by the owner renews it. */
+  readonly leaseMs?: number;
+}
+
+/** Ten minutes: longer than any single run, which is capped at the run timeout. */
+export const DEFAULT_LEASE_MS = 600_000;
+
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CODE = /^[a-z_]{1,40}$/;
 const MAX_JSON = 200_000;
@@ -228,7 +252,32 @@ function checkInt(value: number | undefined, what: string): void {
  * Recovery after a crash only marks what was left unfinished: it never starts a run.
  */
 export class SqliteInvestigationStore {
-  constructor(private readonly db: Db) {}
+  readonly ownerId: string;
+  private readonly leaseMs: number;
+
+  constructor(
+    private readonly db: Db,
+    options: StoreOptions = {},
+  ) {
+    this.ownerId = options.ownerId ?? `owner_${randomUUID()}`;
+    this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
+    if (!ID.test(this.ownerId)) bad("Invalid owner ID");
+    if (!Number.isSafeInteger(this.leaseMs) || this.leaseMs < 1) bad("Invalid lease length");
+  }
+
+  /** Renews this owner lease. Throws if another process owns the investigation. */
+  private holdLease(investigationId: string, now: Date): void {
+    const lease = this.db.get(
+      "SELECT owner_id FROM investigation_leases WHERE investigation_id = ?",
+      [investigationId],
+    );
+    if (lease === undefined || String(lease["owner_id"]) !== this.ownerId)
+      throw new StorageError("not_owner", "This process does not own that investigation");
+    this.db.run(
+      "UPDATE investigation_leases SET heartbeat_at = ?, expires_at = ? WHERE investigation_id = ?",
+      [now.toISOString(), new Date(now.getTime() + this.leaseMs).toISOString(), investigationId],
+    );
+  }
 
   /** Writes the investigation, its candidates, conditions and planned runs together, or nothing. */
   begin(
@@ -320,6 +369,16 @@ export class SqliteInvestigationStore {
           ],
         );
       }
+      this.db.run(
+        "INSERT INTO investigation_leases (investigation_id, owner_id, acquired_at, heartbeat_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+        [
+          investigation.investigationId,
+          this.ownerId,
+          at,
+          at,
+          new Date(now.getTime() + this.leaseMs).toISOString(),
+        ],
+      );
       for (const r of runs) {
         this.db.run(
           `INSERT INTO investigation_runs (investigation_id, run_index, condition_id, repetition, status, updated_at)
@@ -364,6 +423,7 @@ export class SqliteInvestigationStore {
           throw new StorageError("invalid_transition", "A finished run cannot be changed");
         if (current === "planned") return;
       }
+      this.holdLease(investigationId, now);
       if (String(inv["state"]) !== "running")
         throw new StorageError("invalid_transition", "The investigation is no longer running");
       if (!(TRANSITIONS[current] ?? []).includes(update.status))
@@ -420,6 +480,7 @@ export class SqliteInvestigationStore {
         if (state === finish.state && existing?.["report_hash"] === reportHash) return;
         throw new StorageError("invalid_transition", "The investigation is already finished");
       }
+      this.holdLease(investigationId, now);
       const open = this.db.get(
         "SELECT COUNT(*) AS n FROM investigation_runs WHERE investigation_id = ? AND status = 'running'",
         [investigationId],
@@ -440,6 +501,11 @@ export class SqliteInvestigationStore {
           investigationId,
         ],
       );
+      // The investigation is over, so the lease ends with it.
+      this.db.run("UPDATE investigation_leases SET expires_at = ? WHERE investigation_id = ?", [
+        now.toISOString(),
+        investigationId,
+      ]);
       this.db.run(
         `INSERT INTO investigation_reports (report_id, investigation_id, schema_version, method_version, report_hash, report_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -457,23 +523,40 @@ export class SqliteInvestigationStore {
   }
 
   /**
-   * For investigations still marked running when the database is reopened: marks them
-   * abandoned, runs that were running as interrupted, and runs never started as skipped. It
-   * writes records only. It never starts a run and never makes a model request.
+   * Recovery for investigations still marked running, for example after a crash. It only touches
+   * investigations whose owner stopped renewing its lease. An investigation with a live lease is
+   * left alone and reported as skipped, so a second process can never abandon work that another
+   * process is still doing. Recovered investigations are marked abandoned, their running runs
+   * interrupted and their unstarted runs skipped. It writes records only: it never starts a run
+   * and never makes a model request.
    */
-  abandonRunning(now: Date = new Date()): AbandonedInvestigation[] {
+  recoverStale(now: Date = new Date()): RecoveryResult {
     return this.db.transaction(() => {
       const at = now.toISOString();
-      const found = this.db.all(
-        "SELECT investigation_id FROM investigations WHERE state = 'running'",
-      );
-      return found.map((row) => {
+      const recovered: AbandonedInvestigation[] = [];
+      const skipped: { investigationId: string; reason: "lease_active"; leaseExpiresAt: string }[] =
+        [];
+      for (const row of this.db.all(
+        "SELECT investigation_id FROM investigations WHERE state = 'running' ORDER BY created_at",
+      )) {
         const id = String(row["investigation_id"]);
+        const lease = this.db.get(
+          "SELECT expires_at FROM investigation_leases WHERE investigation_id = ?",
+          [id],
+        );
+        if (lease !== undefined && String(lease["expires_at"]) > at) {
+          skipped.push({
+            investigationId: id,
+            reason: "lease_active",
+            leaseExpiresAt: String(lease["expires_at"]),
+          });
+          continue;
+        }
         const interrupted = this.db.run(
           "UPDATE investigation_runs SET status = 'interrupted', updated_at = ? WHERE investigation_id = ? AND status = 'running'",
           [at, id],
         ).changes;
-        const skipped = this.db.run(
+        const notStarted = this.db.run(
           "UPDATE investigation_runs SET status = 'skipped_interrupted', updated_at = ? WHERE investigation_id = ? AND status = 'planned'",
           [at, id],
         ).changes;
@@ -481,11 +564,15 @@ export class SqliteInvestigationStore {
           "UPDATE investigations SET state = 'abandoned', updated_at = ?, finished_at = ? WHERE investigation_id = ?",
           [at, at, id],
         );
-        return { investigationId: id, runsInterrupted: interrupted, runsNotStarted: skipped };
-      });
+        recovered.push({
+          investigationId: id,
+          runsInterrupted: interrupted,
+          runsNotStarted: notStarted,
+        });
+      }
+      return { recovered, skipped };
     });
   }
-
   /** Investigations that are still marked running. */
   listRunning(): string[] {
     return this.db

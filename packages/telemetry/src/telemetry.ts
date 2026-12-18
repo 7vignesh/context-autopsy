@@ -168,6 +168,8 @@ export interface InvestigationAttrs {
   readonly candidates?: number;
   readonly candidatesInsufficient?: boolean;
   readonly comparable?: boolean;
+  /** Derived from both the source run and the replays. `mixed` is never live evidence. */
+  readonly evidence?: "simulated" | "live" | "mixed";
   readonly diagnostic?: boolean;
   readonly baselineFidelity?: CheckResult;
   readonly matchedSettings?: CheckResult;
@@ -724,6 +726,7 @@ export function investigationAttributes(
   set("candidates", facts.candidates);
   set("candidates_insufficient", facts.candidatesInsufficient);
   set("comparable", facts.comparable);
+  set("evidence", facts.evidence);
   set("diagnostic", facts.diagnostic);
   set("baseline_fidelity", facts.baselineFidelity);
   set("matched_settings", facts.matchedSettings);

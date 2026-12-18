@@ -364,7 +364,9 @@ describe("reopening", () => {
     try {
       const again = new SqliteInvestigationStore(reopened);
       expect(again.listRunning()).toEqual([id]);
-      expect(again.abandonRunning()).toEqual([
+      // The crashed owner stopped renewing its lease long ago.
+      const later = new Date(Date.now() + 3_600_000);
+      expect(again.recoverStale(later).recovered).toEqual([
         { investigationId: id, runsInterrupted: 1, runsNotStarted: 4 },
       ]);
       const stored = again.get(id)!;

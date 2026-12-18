@@ -183,6 +183,7 @@ export const ALLOWED_ATTRIBUTES: Readonly<Record<string, ValueRule>> = Object.fr
   "context_autopsy.investigation.candidates": count,
   "context_autopsy.investigation.candidates_insufficient": flag,
   "context_autopsy.investigation.comparable": flag,
+  "context_autopsy.investigation.evidence": oneOf("simulated", "live", "mixed"),
   "context_autopsy.investigation.diagnostic": flag,
   "context_autopsy.investigation.baseline_fidelity": oneOf("passed", "failed", "not_evaluated"),
   "context_autopsy.investigation.matched_settings": oneOf("passed", "failed", "not_evaluated"),

@@ -111,3 +111,27 @@ export function quotaError(): APICallError {
     isRetryable: true,
   });
 }
+
+/** A simulated 401, to test that a live investigation stops on bad credentials. */
+export function authenticationError(): APICallError {
+  return new APICallError({
+    message: "API key not valid",
+    url: "https://example.invalid/v1",
+    requestBodyValues: {},
+    statusCode: 401,
+    responseBody: '{"error":{"status":"UNAUTHENTICATED"}}',
+    isRetryable: false,
+  });
+}
+
+/** A simulated 429 that is a rate limit and not an exhausted quota. */
+export function rateLimitError(): APICallError {
+  return new APICallError({
+    message: "Too many requests, slow down",
+    url: "https://example.invalid/v1",
+    requestBodyValues: {},
+    statusCode: 429,
+    responseBody: '{"error":{"status":"TOO_MANY_REQUESTS"}}',
+    isRetryable: true,
+  });
+}

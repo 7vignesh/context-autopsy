@@ -320,6 +320,59 @@ CREATE TRIGGER investigation_reports_no_delete BEFORE DELETE ON investigation_re
 BEGIN SELECT RAISE(ABORT, 'reports are never deleted'); END;
 `,
   },
+  {
+    version: 5,
+    name: "investigation-leases-and-provider-stop",
+    sql: `
+-- Who is running an investigation, so one process cannot take over another's live work.
+CREATE TABLE investigation_leases (
+  investigation_id TEXT PRIMARY KEY REFERENCES investigations(investigation_id),
+  owner_id TEXT NOT NULL,
+  acquired_at TEXT NOT NULL,
+  heartbeat_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+) STRICT;
+
+-- A run can now be skipped because the provider failed (quota, rate limit, authentication).
+-- SQLite cannot change a CHECK, so the table is rebuilt with its rows, indexes and triggers.
+CREATE TABLE investigation_runs_v5 (
+  investigation_id TEXT NOT NULL REFERENCES investigations(investigation_id),
+  run_index INTEGER NOT NULL CHECK (run_index >= 0),
+  condition_id TEXT NOT NULL,
+  repetition INTEGER NOT NULL CHECK (repetition >= 1),
+  status TEXT NOT NULL CHECK (status IN ('planned','running','completed','cancelled','failed_to_run','skipped_budget','skipped_cancelled','interrupted','skipped_interrupted','skipped_provider_failure')),
+  replay_run_id TEXT REFERENCES agent_runs(run_id),
+  snapshot_id TEXT REFERENCES assembly_snapshots(snapshot_id),
+  payload_hash TEXT,
+  manifest_json TEXT,
+  verdict TEXT CHECK (verdict IN ('PASS','FAIL','INCONCLUSIVE')),
+  outcome_class TEXT CHECK (outcome_class IN ('verified_pass','semantic_failure','incomplete_run','infrastructure_error')),
+  requests_observed INTEGER CHECK (requests_observed >= 0),
+  requests_reserved INTEGER CHECK (requests_reserved >= 0),
+  input_tokens INTEGER CHECK (input_tokens >= 0),
+  output_tokens INTEGER CHECK (output_tokens >= 0),
+  latency_ms INTEGER CHECK (latency_ms >= 0),
+  trace_id TEXT,
+  error_code TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (investigation_id, run_index),
+  UNIQUE (investigation_id, condition_id, repetition),
+  FOREIGN KEY (investigation_id, condition_id) REFERENCES investigation_conditions(investigation_id, condition_id)
+) STRICT;
+INSERT INTO investigation_runs_v5 SELECT investigation_id, run_index, condition_id, repetition, status, replay_run_id, snapshot_id, payload_hash, manifest_json, verdict, outcome_class, requests_observed, requests_reserved, input_tokens, output_tokens, latency_ms, trace_id, error_code, updated_at FROM investigation_runs;
+DROP TABLE investigation_runs;
+ALTER TABLE investigation_runs_v5 RENAME TO investigation_runs;
+CREATE INDEX idx_investigation_runs_replay ON investigation_runs(replay_run_id);
+CREATE TRIGGER investigation_runs_terminal BEFORE UPDATE ON investigation_runs
+WHEN OLD.status NOT IN ('planned','running')
+BEGIN SELECT RAISE(ABORT, 'a finished run is immutable'); END;
+CREATE TRIGGER investigation_runs_no_delete BEFORE DELETE ON investigation_runs
+BEGIN SELECT RAISE(ABORT, 'investigation runs are never deleted'); END;
+CREATE TRIGGER investigation_runs_not_source BEFORE UPDATE ON investigation_runs
+WHEN NEW.replay_run_id IS NOT NULL AND NEW.replay_run_id = (SELECT source_run_id FROM investigations WHERE investigation_id = NEW.investigation_id)
+BEGIN SELECT RAISE(ABORT, 'the source run cannot be a replay run'); END;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

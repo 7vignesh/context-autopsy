@@ -26,6 +26,7 @@ describe("initialization and migrations", () => {
       "context_revisions",
       "investigation_candidates",
       "investigation_conditions",
+      "investigation_leases",
       "investigation_reports",
       "investigation_runs",
       "investigations",

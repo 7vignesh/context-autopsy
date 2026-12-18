@@ -15,7 +15,12 @@ import { ReplayError, compareWithSource, sameBudgets } from "./source.js";
 import type { Comparability, HistoricalSource, ReplayTarget } from "./source.js";
 import { compareConditions, summarizeCondition } from "./stats.js";
 import type { Comparison, ConditionStats, RunOutcomeClass, RunVerdict } from "./stats.js";
-import { buildAttributionReport, runSample } from "./report.js";
+import {
+  PROVIDER_STOP_CLASSES,
+  buildAttributionReport,
+  evidenceKind,
+  runSample,
+} from "./report.js";
 import type { AttributionReport } from "./report.js";
 import type { Candidate, SuspicionReport } from "./suspicion.js";
 export type RunStatus =
@@ -34,7 +39,9 @@ export type RunStatus =
   /** Found still running when the investigation was reopened. Written only by recovery. */
   | "interrupted"
   /** Never started because the investigation was found abandoned. Written only by recovery. */
-  | "skipped_interrupted";
+  | "skipped_interrupted"
+  /** Not started because an earlier live run hit quota, a rate limit or an authentication error. */
+  | "skipped_provider_failure";
 
 /** `not_evaluated` means no run was available to check. It is never reported as success. */
 export type CheckState = "passed" | "failed" | "not_evaluated";
@@ -246,8 +253,19 @@ export function summarizeInvestigation(input: {
     );
   if (state !== "completed")
     notes.push(`The investigation is ${state}: not every planned run was made.`);
-  if (input.target.mode === "simulated")
-    notes.push("SIMULATED: runs used a scripted or stochastic fake model, not a real one.");
+  const kind = evidenceKind(input.source.mode, input.target.mode);
+  if (kind === "simulated")
+    notes.push(
+      "SIMULATED: the source run and the replays used a scripted or stochastic fake model, not a real one.",
+    );
+  if (kind === "mixed")
+    notes.push(
+      `MIXED: the source run was ${input.source.mode} and the replays were ${input.target.mode}. This is never live evidence, and it is not comparable with the source run.`,
+    );
+  if (runs.some((r) => r.status === "skipped_provider_failure"))
+    notes.push(
+      "Stopped after a provider failure: completed runs are kept, the rest were skipped, and nothing was retried.",
+    );
   notes.push("The source run is not counted as a baseline repetition.");
   const observed = runs.reduce((total, r) => total + (r.modelRequests ?? 0), 0);
   const reserved = runs.reduce((total, r) => total + (r.reservedRequests ?? 0), 0);
@@ -269,6 +287,7 @@ export function summarizeInvestigation(input: {
       diagnostic: input.source.diagnostic,
       mode: input.source.mode,
     },
+    targetMode: input.target.mode,
     comparability: input.comparability,
     baselineFidelity: input.baselineFidelity,
     matchedSettings: input.matchedSettings,
@@ -352,6 +371,7 @@ export function outcomeAttributes(result: InvestigationResult): InvestigationAtt
         }
       : {}),
     comparable: result.comparability.comparable,
+    evidence: result.report.evidence.kind,
     diagnostic: result.source.diagnostic,
     baselineFidelity: result.baselineFidelity,
     matchedSettings: result.matchedSettings,
@@ -472,6 +492,8 @@ export async function executeInvestigation(
   const specs = new Map(plan.conditions.map((c) => [c.id, c.spec]));
   let charged = 0;
   let cancelled = false;
+  /** Set by a live run that failed on quota, rate limit or authentication. */
+  let providerStop: string | undefined;
   let baselineChecked = 0;
   let baselineFaulty = 0;
   let settingsChecked = 0;
@@ -484,6 +506,10 @@ export async function executeInvestigation(
     if (isAborted()) {
       cancelled = true;
       update({ ...base, status: "skipped_cancelled" });
+      continue;
+    }
+    if (providerStop !== undefined) {
+      update({ ...base, status: "skipped_provider_failure" });
       continue;
     }
     if (
@@ -550,6 +576,10 @@ export async function executeInvestigation(
             outputTokens: agent.usage?.outputTokens,
             latencyMs: agent.latencyMs,
             traceId: agent.traceId,
+            errorCode:
+              agent.failureClass !== undefined && agent.failureClass !== "verification_failed"
+                ? agent.failureClass
+                : undefined,
           } satisfies InvestigationRun;
         },
         (run) => ({
@@ -578,6 +608,14 @@ export async function executeInvestigation(
       }
     }
     if (finished.status === "cancelled") cancelled = true;
+    // A live run that hit quota, a rate limit or bad credentials ends the investigation. The next
+    // run would fail the same way and cost another request. Nothing is retried or switched.
+    if (
+      target.mode === "live" &&
+      finished.errorCode !== undefined &&
+      PROVIDER_STOP_CLASSES.has(finished.errorCode)
+    )
+      providerStop = finished.errorCode;
     // Charge once, here. A failed write below must not charge again or lose the charge.
     charged += (finished.modelRequests ?? 0) + (finished.reservedRequests ?? 0);
     update(finished);

@@ -185,6 +185,7 @@ export function reportFromStored(stored: StoredInvestigation): AttributionReport
       inputTokens: r.inputTokens,
       outputTokens: r.outputTokens,
       latencyMs: r.latencyMs,
+      errorCode: r.errorCode,
     })),
     source: {
       scenarioId: stored.scenarioId,
@@ -192,6 +193,7 @@ export function reportFromStored(stored: StoredInvestigation): AttributionReport
       diagnostic: stored.diagnostic,
       mode: stored.sourceMode,
     },
+    targetMode: (stored.target as { mode?: string }).mode ?? "unknown",
     comparability,
     baselineFidelity: stored.baselineFidelity ?? "not_evaluated",
     matchedSettings: stored.matchedSettings ?? "not_evaluated",

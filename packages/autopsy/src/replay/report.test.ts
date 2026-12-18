@@ -44,6 +44,7 @@ const base = (patch: Partial<ReportInput> = {}): ReportInput => ({
   ],
   runs: [],
   source: { scenarioId: "scn", result: "FAIL", diagnostic: false, mode: "live" },
+  targetMode: "live",
   comparability: { comparable: true, differences: [] },
   baselineFidelity: "passed",
   matchedSettings: "passed",
@@ -197,6 +198,7 @@ describe("buildAttributionReport", () => {
         runs: runs([1, 9], [9, 1]),
         comparability: { comparable: false, differences: ["model differs from the source run"] },
         source: { scenarioId: "s", result: "INCONCLUSIVE", diagnostic: true, mode: "simulated" },
+        targetMode: "simulated",
       }),
     );
     const text = r.limitations.join(" ");

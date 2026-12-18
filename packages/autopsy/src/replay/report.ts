@@ -34,6 +34,24 @@ export interface ReportRun {
   readonly inputTokens?: number | undefined;
   readonly outputTokens?: number | undefined;
   readonly latencyMs?: number | undefined;
+  /** Failure class of a run that failed, such as `quota_exhausted`. */
+  readonly errorCode?: string | undefined;
+}
+
+/** Failures that stop a live investigation: there is no retry and no provider switch. */
+export const PROVIDER_STOP_CLASSES: ReadonlySet<string> = new Set([
+  "quota_exhausted",
+  "rate_limited",
+  "authentication",
+]);
+
+export type EvidenceKind = "simulated" | "live" | "mixed";
+
+/** Simulated if both sides are, live if both are, mixed otherwise. Mixed is never live evidence. */
+export function evidenceKind(sourceMode: string, replayMode: string): EvidenceKind {
+  if (sourceMode === "live" && replayMode === "live") return "live";
+  if (sourceMode !== "live" && replayMode !== "live") return "simulated";
+  return "mixed";
 }
 
 export interface ReportInput {
@@ -53,6 +71,8 @@ export interface ReportInput {
     readonly diagnostic: boolean;
     readonly mode: string;
   };
+  /** How the replays were run: `live` or `simulated`. */
+  readonly targetMode: string;
   readonly comparability: { readonly comparable: boolean; readonly differences: readonly string[] };
   readonly baselineFidelity: "passed" | "failed" | "not_evaluated";
   readonly matchedSettings: "passed" | "failed" | "not_evaluated";
@@ -85,6 +105,7 @@ export interface CountsReport {
   readonly interrupted: number;
   readonly skippedBudget: number;
   readonly skippedCancelled: number;
+  readonly skippedProviderFailure: number;
   /** Planned runs that never started for any other reason, including an abandoned investigation. */
   readonly notStarted: number;
 }
@@ -147,6 +168,12 @@ export interface AttributionReport {
   readonly state: ReportInput["state"];
   readonly seed: string;
   readonly source: ReportInput["source"];
+  /** What kind of evidence this is. Derived from both the source run and the replays. */
+  readonly evidence: {
+    readonly kind: EvidenceKind;
+    readonly sourceMode: string;
+    readonly replayMode: string;
+  };
   readonly comparability: ReportInput["comparability"];
   readonly baselineFidelity: ReportInput["baselineFidelity"];
   readonly matchedSettings: ReportInput["matchedSettings"];
@@ -234,6 +261,7 @@ function conditionReport(
       interrupted: count("interrupted"),
       skippedBudget: count("skipped_budget"),
       skippedCancelled: count("skipped_cancelled"),
+      skippedProviderFailure: count("skipped_provider_failure"),
       notStarted: count("planned", "skipped_interrupted"),
     },
     operationalPassRate: rate(stats.operationalPassRate),
@@ -379,8 +407,23 @@ export function buildAttributionReport(input: ReportInput): AttributionReport {
     );
   if (input.state !== "completed")
     limitations.push(`The investigation is ${input.state}: not every planned run was made.`);
-  if (input.source.mode === "simulated")
-    limitations.push("SIMULATED: runs used a scripted or stochastic fake model, not a real model.");
+  const kind = evidenceKind(input.source.mode, input.targetMode);
+  if (kind === "simulated")
+    limitations.push(
+      "SIMULATED: the source run and the replays used a scripted or stochastic fake model, not a real model.",
+    );
+  if (kind === "mixed")
+    limitations.push(
+      `MIXED: the source run was ${input.source.mode} and the replays were ${input.targetMode}. This is never live evidence and it is not comparable with the source run.`,
+    );
+  if (input.runs.some((r) => r.status === "skipped_provider_failure")) {
+    const stop = [...input.runs]
+      .reverse()
+      .find((r) => r.errorCode !== undefined && PROVIDER_STOP_CLASSES.has(r.errorCode));
+    limitations.push(
+      `The investigation stopped after a provider failure${stop?.errorCode === undefined ? "" : ` (${stop.errorCode})`}. Completed runs are kept, the rest were skipped, and nothing was retried or switched to another provider.`,
+    );
+  }
 
   const cands = input.candidates;
   return {
@@ -390,6 +433,7 @@ export function buildAttributionReport(input: ReportInput): AttributionReport {
     state: input.state,
     seed: input.seed,
     source: input.source,
+    evidence: { kind, sourceMode: input.source.mode, replayMode: input.targetMode },
     comparability: input.comparability,
     baselineFidelity: input.baselineFidelity,
     matchedSettings: input.matchedSettings,

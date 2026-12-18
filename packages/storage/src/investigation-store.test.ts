@@ -117,7 +117,7 @@ const finishArgs = {
 describe("migration 4", () => {
   const upTo = (n: number) => MIGRATIONS.filter((m) => m.version <= n);
 
-  it.each([2, 3])("upgrades a version %i database and keeps its records", (version) => {
+  it.each([2, 3, 4])("upgrades a version %i database and keeps its records", (version) => {
     const path = tempPath();
     const old = Db.open({ path, migrations: upTo(version) });
     seed(old);
@@ -146,9 +146,68 @@ describe("migration 4", () => {
     expect(new SqliteInvestigationStore(db).list()).toEqual([]);
   });
 
+  it("keeps a finished version 4 investigation intact through the rebuild of the runs table", () => {
+    const path = tempPath();
+    const old = Db.open({ path, migrations: MIGRATIONS.filter((m) => m.version <= 4) });
+    seed(old);
+    // Version 4 had no leases, so write the rows the way that version did.
+    old.run(
+      `INSERT INTO investigations (investigation_id, schema_version, source_run_id, source_snapshot_id, scenario_id, scenario_hash,
+         fixture_hash, task_hash, source_provider, source_model, source_mode, verifier_version, source_result, diagnostic,
+         target_json, budgets_json, comparable, comparability_json, seed, repetitions, per_run_request_cap, max_total_requests,
+         planned_runs, funded_runs, state, created_at, updated_at, finished_at)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?, ?, 1, 6, 6, 1, 1, ?, ?, ?, ?)`,
+      [
+        ID,
+        SOURCE,
+        `asm_${SOURCE}`,
+        "scn",
+        "b".repeat(64),
+        "c".repeat(64),
+        "d".repeat(64),
+        "p",
+        "m",
+        "simulated",
+        "1.0.0",
+        "FAIL",
+        "{}",
+        "{}",
+        "{}",
+        "s",
+        "completed",
+        "t",
+        "t",
+        "t",
+      ],
+    );
+    old.run(
+      "INSERT INTO investigation_conditions (investigation_id, condition_id, kind, spec_json) VALUES (?, ?, ?, ?)",
+      [ID, "baseline", "baseline", "{}"],
+    );
+    old.run(
+      "INSERT INTO investigation_runs (investigation_id, run_index, condition_id, repetition, status, verdict, updated_at) VALUES (?, 0, ?, 1, ?, ?, ?)",
+      [ID, "baseline", "completed", "FAIL", "t"],
+    );
+    const before = old.all("SELECT * FROM investigation_runs");
+    old.close();
+
+    const db = track(Db.open({ path }));
+    expect(db.all("SELECT * FROM investigation_runs")).toEqual(before);
+    expect(() => db.run("UPDATE investigation_runs SET status = 'running'")).toThrow(/immutable/);
+    expect(() => db.run("DELETE FROM investigation_runs")).toThrow(/never deleted/);
+    expect(() =>
+      db.run(
+        "INSERT INTO investigation_runs (investigation_id, run_index, condition_id, repetition, status, updated_at) VALUES (?, 1, ?, 2, 'skipped_provider_failure', 't')",
+        [ID, "baseline"],
+      ),
+    ).not.toThrow();
+    // The investigation has no lease because it predates them. Nobody can write to it.
+    expect(new SqliteInvestigationStore(db).get(ID)!.state).toBe("completed");
+  });
+
   it("does not change the checksums of earlier migrations", () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
-    expect(checksum(MIGRATIONS[3]!)).toMatch(/^[0-9a-f]{64}$/);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(checksum(MIGRATIONS[4]!)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
@@ -457,7 +516,8 @@ describe("SqliteInvestigationStore", () => {
       const db = track(Db.open({ path }));
       const store = new SqliteInvestigationStore(db);
       expect(store.listRunning()).toEqual([ID]);
-      const recovered = store.abandonRunning();
+      const later = new Date(Date.now() + 3_600_000);
+      const recovered = store.recoverStale(later).recovered;
       expect(recovered).toEqual([{ investigationId: ID, runsInterrupted: 1, runsNotStarted: 2 }]);
       const got = store.get(ID)!;
       expect(got.state).toBe("abandoned");
@@ -469,12 +529,113 @@ describe("SqliteInvestigationStore", () => {
       ]);
       expect(got.runs[0]?.verdict).toBe("FAIL"); // partial results are kept
       expect(store.get(otherId)!.state).toBe("completed");
-      expect(store.abandonRunning()).toEqual([]);
+      expect(store.recoverStale(later).recovered).toEqual([]);
       expect(db.get("SELECT COUNT(*) AS n FROM agent_runs")?.["n"]).toBe(runsBefore);
       expect(store.listRunning()).toEqual([]);
       // An abandoned investigation accepts no further changes.
       expect(() => store.updateRun(ID, { runIndex: 2, status: "running" })).toThrow(StorageError);
       expect(() => store.finish(ID, finishArgs)).toThrow(StorageError);
+    });
+  });
+
+  describe("two connections sharing one database", () => {
+    const setup = () => {
+      const path = tempPath();
+      const a = track(Db.open({ path }));
+      seed(a, [SOURCE, "run-r1"]);
+      const storeA = new SqliteInvestigationStore(a, { ownerId: "owner_a", leaseMs: 60_000 });
+      storeA.begin(investigation(), candidates, conditions, runs);
+      storeA.updateRun(ID, { runIndex: 0, status: "running" });
+      const b = track(Db.open({ path }));
+      const storeB = new SqliteInvestigationStore(b, { ownerId: "owner_b", leaseMs: 60_000 });
+      return { storeA, storeB, b };
+    };
+
+    it("never recovers an investigation another process is still running", () => {
+      const { storeA, storeB } = setup();
+      const result = storeB.recoverStale(new Date(Date.now() + 1_000));
+      expect(result.recovered).toEqual([]);
+      expect(result.skipped).toEqual([
+        expect.objectContaining({ investigationId: ID, reason: "lease_active" }),
+      ]);
+      expect(storeB.get(ID)!.state).toBe("running");
+      expect(storeB.get(ID)!.runs[0]?.status).toBe("running");
+      // The owner carries on as if nothing happened.
+      storeA.updateRun(ID, {
+        runIndex: 0,
+        status: "completed",
+        replayRunId: "run-r1",
+        snapshotId: "asm_run-r1",
+        verdict: "FAIL",
+        outcomeClass: "semantic_failure",
+      });
+      expect(storeB.get(ID)!.runs[0]?.status).toBe("completed");
+    });
+
+    it("lets only the owner change or finish the investigation", () => {
+      const { storeB } = setup();
+      expect(() => storeB.updateRun(ID, { runIndex: 1, status: "running" })).toThrowError(
+        expect.objectContaining({ code: "not_owner" }) as Error,
+      );
+      expect(() => storeB.finish(ID, finishArgs)).toThrowError(
+        expect.objectContaining({ code: "not_owner" }) as Error,
+      );
+    });
+
+    it("renews the lease on every write, so a busy investigation is never stale", () => {
+      const { storeA, storeB } = setup();
+      const t0 = Date.now();
+      storeA.updateRun(
+        ID,
+        {
+          runIndex: 0,
+          status: "completed",
+          replayRunId: "run-r1",
+          snapshotId: "asm_run-r1",
+          verdict: "FAIL",
+          outcomeClass: "semantic_failure",
+        },
+        new Date(t0 + 50_000),
+      );
+      // 70 s after the start the original lease would have run out, but the write at 50 s renewed it.
+      expect(storeB.recoverStale(new Date(t0 + 70_000)).recovered).toEqual([]);
+      expect(storeB.recoverStale(new Date(t0 + 120_000)).recovered).toHaveLength(1);
+    });
+
+    it("recovers only after the lease expires, and then the old owner can no longer write", () => {
+      const { storeA, storeB } = setup();
+      const recovered = storeB.recoverStale(new Date(Date.now() + 120_000));
+      expect(recovered.recovered).toEqual([
+        { investigationId: ID, runsInterrupted: 1, runsNotStarted: 3 },
+      ]);
+      expect(storeB.get(ID)!.state).toBe("abandoned");
+      expect(() => storeA.updateRun(ID, { runIndex: 1, status: "running" })).toThrowError(
+        expect.objectContaining({ code: "invalid_transition" }) as Error,
+      );
+      expect(() => storeA.finish(ID, finishArgs)).toThrowError(StorageError);
+    });
+
+    it("ends the lease when the owner finishes", () => {
+      const { storeA, storeB } = setup();
+      storeA.updateRun(ID, { runIndex: 0, status: "cancelled" });
+      for (const i of [1, 2, 3]) storeA.updateRun(ID, { runIndex: i, status: "skipped_cancelled" });
+      storeA.finish(ID, { ...finishArgs, state: "cancelled" });
+      expect(storeB.recoverStale(new Date(Date.now() + 1)).recovered).toEqual([]);
+      expect(storeB.get(ID)!.state).toBe("cancelled");
+    });
+  });
+
+  it("stores a run skipped because of a provider failure", () => {
+    const { store } = fresh();
+    store.begin(investigation(), [], conditions, runs);
+    store.updateRun(ID, {
+      runIndex: 0,
+      status: "skipped_provider_failure",
+      errorCode: "quota_exhausted",
+    });
+    expect(store.get(ID)!.runs[0]).toMatchObject({
+      status: "skipped_provider_failure",
+      errorCode: "quota_exhausted",
     });
   });
 

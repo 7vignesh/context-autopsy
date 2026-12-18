@@ -14,6 +14,7 @@ export class StorageError extends Error {
       | "closed"
       | "invalid_path"
       | "not_found"
+      | "not_owner"
       | "invalid_transition"
       | "constraint",
     message: string,
