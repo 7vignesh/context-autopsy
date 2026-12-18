@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P5 are merged. P6 (context guards and remediation) is implemented and in review.** There is no dashboard yet and no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
+**Milestones P0 to P6 are merged. P7 (the offline benchmark and its first full run) is implemented and in review. The repository now contains one set of benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** There is no dashboard yet and no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the replay demonstration prints is SIMULATED.** What exists:
 
 - A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
 - ESLint, Prettier, and Vitest, wired to root scripts.
@@ -14,6 +14,31 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 - A GitHub Actions workflow that runs install, lint, format check, typecheck, and tests on Ubuntu and Windows.
 - The specification documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
+
+- P7: an offline benchmark. `pnpm bench:offline` runs NoGuard, BasicGuard and EnhancedGuard (cold start and evidence-assisted) over all twelve scenarios and their matched controls with a **simulated** model, from a frozen, fingerprinted configuration (`benchmarks/configs/offline-v1.1.json`, 30 predeclared seeds, 1440 evaluation executions). Historical replay evidence is generated first, from separate seeds and in a separate database, then frozen before any evaluation sample runs. The first full run is committed in `benchmarks/results/offline-v1.1/` with a generated summary. Headline, from that file (a test checks that this table matches it):
+
+<!-- bench-headline:start -->
+
+**SIMULATED.** `offline-v1.1`, configuration `1f573fa6bfe95f46`, 1440 of 1440 executions, 4.2 minutes. Seeded random model, not a language model. Not a real-world, cost or production result.
+
+| Condition         | Faulty scenarios: verified pass | Clean controls: verified pass | Planted item removed | Controls: namespace boundary enforced | Controls: authorized item excluded | Guard latency median / P95 ms |
+| ----------------- | ------------------------------- | ----------------------------- | -------------------- | ------------------------------------- | ---------------------------------- | ----------------------------- |
+| none              | 32.2% (58/180)                  | 78.3% (141/180)               | 0.0% (0/180)         | 0.0% (0/180)                          | 0.0% (0/180)                       | 0.12 / 0.25                   |
+| basic             | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 0.52 / 1.07                   |
+| enhanced_cold     | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.06 / 2.26                   |
+| enhanced_evidence | 59.4% (107/180)                 | 78.3% (141/180)               | 50.0% (90/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.07 / 2.26                   |
+
+Paired change in verified pass rate on the faulty scenarios, percentage points (mean of per-scenario differences, bootstrap interval):
+
+- EnhancedGuard (evidence-assisted) versus NoGuard: 27.2 [5.6, 50.0] (6 scenarios)
+- BasicGuard versus NoGuard: 20.6 [0.0, 45.6] (6 scenarios)
+- EnhancedGuard (evidence-assisted) versus BasicGuard: 6.7 [0.0, 21.1] (6 scenarios)
+- Evidence-assisted versus cold start (benefit of history): 6.7 [0.0, 21.1] (6 scenarios)
+
+Full tables: [`benchmarks/results/offline-v1.1/summary.md`](benchmarks/results/offline-v1.1/summary.md).
+<!-- bench-headline:end -->
+
+What it does not show: it does not measure a real model, a real provider, a cost, or production effectiveness. The guards helped where the planted fault is visible to their rules (namespace boundary, and a contradiction that replay evidence settles) and did nothing for the stale and validation-style scenarios, whose faults leave no metadata or lexical signal. See [docs/EVALUATION.md](docs/EVALUATION.md) for the method, the clean-control analysis and the limitations.
 
 - P6: context guards. `NoGuard`, `BasicGuard` and `EnhancedGuard` run after context assembly and before the model request. They only remove or reorder items already selected, never add or backfill, and a context with no change is byte-identical to the unguarded one. BasicGuard applies metadata rules (superseded, expired, not yet valid, unauthorized project, exact duplicate, invalid metadata). EnhancedGuard adds contradiction and ambiguity handling and uses stored P5 investigations as evidence, only when that evidence is intervention-specific, repeated, integrity-checked and corrected for multiple comparisons; suspicion alone never removes an item. Guards read no ground truth, make no model call and fail closed. A deterministic advisory remediation engine proposes operator actions without inventing text or changing anything. Guard decisions are stored (migration 6) and traced in Sentry with allowlisted attributes. `pnpm demo:guards` shows it offline with a **simulated** model. No guard has been evaluated against a real model, so there is no measured accuracy or benefit. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - P5: counterfactual replay and context attribution. A recorded run can be replayed from its stored, hash-checked context snapshot with one change at a time (remove, replace or add an item), against fresh baseline runs, on the existing runtime and independent verifier. Candidate suspicion uses transparent rules and never the hidden benchmark labels. Investigations run on a seeded schedule under per-run and investigation-wide request ceilings, are stored in SQLite (migrations 3 to 5) with immutable results and ownership leases, and produce a versioned attribution report: operational and semantic effects reported separately, with Wilson and Newcombe 95% intervals, sample sizes and stated limitations. Each investigation is one Sentry trace. `pnpm demo:autopsy` shows all of it offline with a **simulated** stochastic model. `pnpm lab:replay` is a dry run by default and needs explicit confirmation, a request ceiling and credentials for a live run; **no live replay has been run**. Nothing here proves that a context item caused a failure. See [docs/EVALUATION.md](docs/EVALUATION.md).
@@ -38,6 +63,10 @@ pnpm demo:autopsy --inspect       # reopen the stored reports from disk and veri
 pnpm demo:autopsy --seed 8        # another seed: the numbers move, the method does not
 pnpm demo:guards                 # about 30 seconds. SIMULATED. NoGuard vs Basic vs Enhanced
 pnpm demo:guards --verbose       # add per-decision evidence and remediation advice
+pnpm bench:offline --dry-run      # print the benchmark plan, execution count and fingerprint (runs nothing)
+pnpm bench:offline --smoke        # small offline benchmark, SIMULATED, writes results to .context-autopsy/bench/
+pnpm bench:offline --out <dir>   # the complete frozen benchmark into a new directory (about 5 to 10 minutes)
+pnpm bench:docs                  # regenerate the headline table in the README and EVALUATION.md from the committed results
 ```
 
 What you will see, in order: an agent that finishes a task incorrectly and an independent verifier that says so; the context it was really given, rebuilt from a stored snapshot; a ranking of suspect items that cannot tell two conflicting items apart; a screening investigation with fresh baselines and a removal for each suspect plus a control; a follow-up with a replace and an add; a diagnostic investigation of a source run that never reached a verdict; and, for each, sample sizes, 95% intervals, the operational and the semantic effect side by side, and the limits of the evidence. The reports are then rebuilt from the database rows to prove they are reproducible.

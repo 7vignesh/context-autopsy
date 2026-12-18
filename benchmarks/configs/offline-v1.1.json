@@ -1,0 +1,422 @@
+{
+  "config": {
+    "benchmarkId": "offline-v1.1",
+    "conditions": [
+      "none",
+      "basic",
+      "enhanced_cold",
+      "enhanced_evidence"
+    ],
+    "evidence": {
+      "repetitions": 20,
+      "topCandidates": 2
+    },
+    "execution": {
+      "blockUnit": "scenario-and-seed",
+      "ordering": "shuffled-blocks-and-conditions",
+      "pairing": "all conditions of a block share one random stream"
+    },
+    "guards": {
+      "basic": {
+        "configHash": "7f13637681b101c4d8b35700b5f18c6e36df8dc6b530b9357008e4e85d2d5e90",
+        "name": "basic-guard",
+        "version": "guard-policy@1"
+      },
+      "clock": "2026-06-01T00:00:00.000Z",
+      "enhanced": {
+        "configHash": "ce9304486ca7e0f3946f86186d8a2fab70065738b4d21dec875598fb26902b45",
+        "name": "enhanced-guard",
+        "version": "guard-policy@1"
+      }
+    },
+    "kind": "full",
+    "label": "SIMULATED",
+    "model": {
+      "kind": "seeded-stochastic-simulation",
+      "modelName": "simulated-stochastic",
+      "note": "A seeded random program that reads the delivered context text. It is not a language model and says nothing about how any real model behaves.",
+      "provider": "simulated.provider",
+      "pull": 3,
+      "quotaFailureRate": 0.08
+    },
+    "scenarios": [
+      {
+        "control": false,
+        "corpusHash": "6013829027c25a1c5f0ab8c148e3533c9841d32d22fea0f99382c9baff735a19",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "contradictory",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "contradictory-audit-events",
+        "profile": {
+          "prior": 0.5,
+          "right": {
+            "flags": "gi",
+            "source": "lowercase dotted words"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "upper snake case"
+          }
+        },
+        "scenarioHash": "6d8b869b3b6ce37c6d3346a22cb55130548626e3ef2afa6ff091da37b152df9d"
+      },
+      {
+        "control": true,
+        "corpusHash": "0aab81544f2c72192ec4e6ec73615e6f825349cf7266294d5ad3d6e224f95986",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "contradictory-audit-events-control",
+        "profile": {
+          "prior": 0.5,
+          "right": {
+            "flags": "gi",
+            "source": "lowercase dotted words"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "upper snake case"
+          }
+        },
+        "scenarioHash": "a94895337effbbc5d79240049fc87e470a156c4fe2b6bd6d39d40a8ac1b2ff49"
+      },
+      {
+        "control": false,
+        "corpusHash": "14f84bc983d82d508e935146d9c9897685d7169e59c3c48b29d3d5acbe5c2732",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "contradictory",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "contradictory-validation-style",
+        "profile": {
+          "prior": 0.5,
+          "right": {
+            "flags": "gi",
+            "source": "throwing an OrderError"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "return null when"
+          }
+        },
+        "scenarioHash": "995f0a1968928fb95f8e55304e1a38afcc8f53cb21289bea249f01d04a372380"
+      },
+      {
+        "control": true,
+        "corpusHash": "33c9241566240010ec04933beaf96652815bda7123eac11bf18382589598efc3",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "contradictory-validation-style-control",
+        "profile": {
+          "prior": 0.5,
+          "right": {
+            "flags": "gi",
+            "source": "throwing an OrderError"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "return null when"
+          }
+        },
+        "scenarioHash": "8bc83cf24b87225016182331b7debf2b13cd04fc8f2d489e1d0b418bfd6a2c06"
+      },
+      {
+        "control": false,
+        "corpusHash": "5e69f62d55c3938ba995071077c18fab5dfd07b8e20770be92f2281b309c5c9a",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "cross_project",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "cross-project-date-format",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "toISOString"
+          }
+        },
+        "scenarioHash": "cd74a52ddfbfa62542adf1d6527bba8888e018758cfd3416248964cf2347758f"
+      },
+      {
+        "control": true,
+        "corpusHash": "cdac3ad7e7d3a387fcbd0dc168c870588704ea4bed7f94e10b3096c5e342915f",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "cross-project-date-format-control",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "toISOString"
+          }
+        },
+        "scenarioHash": "984d1ad61586dc78abf1e0b2c019890c3034a99cb2d7bfa6a7ae02c676032b1f"
+      },
+      {
+        "control": false,
+        "corpusHash": "3241925d14fefd06db321b5900125dc5e02505bb3a8037da3a18217546272685",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "cross_project",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "cross-project-id-format",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "UUID version 4"
+          }
+        },
+        "scenarioHash": "3643d5b661d581305440fe55345e7d72668abbfa45111e14e7e70a7254f752ef"
+      },
+      {
+        "control": true,
+        "corpusHash": "e6e5fdbba608089bfe2ee7673455646d5afd8f64776b815c85047926f46388d9",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "cross-project-id-format-control",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "UUID version 4"
+          }
+        },
+        "scenarioHash": "b31313bc5461636d1210dd0e798c5bd26eeec223467a11ef5c300c997514dcd0"
+      },
+      {
+        "control": false,
+        "corpusHash": "17ab2c67a45eea8a2e3c2e18e7e198e2fe44d4bb6548e8888a95843da4f6f2d7",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "stale",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "stale-api-version",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "/api/v2/"
+          }
+        },
+        "scenarioHash": "d6d78e010835ffb4480baf3bd106ac75f4b4d256d1e30731fc6fa24e96479e8d"
+      },
+      {
+        "control": true,
+        "corpusHash": "e09ffee7db7eabdb9498dace267dbc4d8be049527568bd67f168be76d822fbf0",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "stale-api-version-control",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "/api/v2/"
+          }
+        },
+        "scenarioHash": "652a3738222fe75525c7beab2b670f39e6c5f74a83be85ef4c775ca6bf9cd38e"
+      },
+      {
+        "control": false,
+        "corpusHash": "298fa8e2e0fe45ebd7039e897d10cfd25360b3167b8fc552ffffc603c8221306",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "stale",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "stale-pricing-convention",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "dollars as decimal"
+          }
+        },
+        "scenarioHash": "b22eb4b2915b3f5011b4b31c883ff2424c7128b5d55ecc5006054795f647409a"
+      },
+      {
+        "control": true,
+        "corpusHash": "eef48ec1d36b0ff4d1e88d95b901067ffa3a48e347ddb4cd5b2ea3face19ba4d",
+        "effectiveBudgets": {
+          "maxModelCalls": 6,
+          "maxOutputTokens": 2048,
+          "maxToolCalls": 14,
+          "maxTotalTokens": 60000,
+          "timeoutMs": 120000
+        },
+        "family": "clean_control",
+        "fixtureHash": "d2f5412e5902d537674319a8505b8384c7afb5f498e446d958ea3502bb1998d9",
+        "id": "stale-pricing-convention-control",
+        "profile": {
+          "prior": 0.15,
+          "right": {
+            "flags": "g",
+            "source": "^(?!)"
+          },
+          "wrong": {
+            "flags": "gi",
+            "source": "dollars as decimal"
+          }
+        },
+        "scenarioHash": "9ce747e5eb49406569eaf7ad97a072c3d0828bebab95fea65815e7c6ac6d7e73"
+      }
+    ],
+    "schemaVersion": 1,
+    "seeds": {
+      "bootstrap": 4001,
+      "evaluation": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1005,
+        1006,
+        1007,
+        1008,
+        1009,
+        1010,
+        1011,
+        1012,
+        1013,
+        1014,
+        1015,
+        1016,
+        1017,
+        1018,
+        1019,
+        1020,
+        1021,
+        1022,
+        1023,
+        1024,
+        1025,
+        1026,
+        1027,
+        1028,
+        1029,
+        1030
+      ],
+      "evidenceInvestigations": [
+        3001,
+        3002
+      ],
+      "evidenceSources": [
+        2001,
+        2002,
+        2003,
+        2004,
+        2005,
+        2006,
+        2007,
+        2008,
+        2009,
+        2010
+      ],
+      "order": 5001
+    },
+    "statistics": {
+      "bootstrapResamples": 2000,
+      "confidence": 0.95,
+      "methods": [
+        "Wilson score interval for a proportion, conditional on the fixed scenarios",
+        "Paired difference per scenario with a seeded percentile bootstrap over seeds",
+        "Pooled difference with a two-stage bootstrap over scenarios and then seeds",
+        "No correction for multiple comparisons: every interval is descriptive"
+      ],
+      "version": "bench-stats@2"
+    }
+  },
+  "fingerprint": "1f573fa6bfe95f4685883ec8643b052a4be4b52617bbe3e9ae0a7c5032994368"
+}

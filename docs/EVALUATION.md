@@ -212,6 +212,128 @@ The default seed of `pnpm demo:guards` (1) is illustrative. It was chosen after 
 
 Accuracy of each guard against the hidden labels, over all scenario families with real models and repeated runs; false-positive rates on clean controls; the cost of a guard in context removed; and whether guarded runs verify more often than unguarded ones, with intervals. Until then this repository makes no claim about real-world protection.
 
+## Offline benchmark (P7A)
+
+`pnpm bench:offline` compares NoGuard, BasicGuard and EnhancedGuard on all twelve scenarios (six faulty, six matched clean controls) with a **simulated** model. It is the framework that P7B will run and that a later milestone may point at real models. It makes no network request, reads no credential and uses an in-memory Sentry transport. `pnpm bench:offline --dry-run` prints the whole plan, the execution count and the configuration fingerprint. `--smoke` runs a small configuration for development. The full run is not part of any test.
+
+### Results of the first full offline run (SIMULATED)
+
+<!-- bench-headline:start -->
+
+**SIMULATED.** `offline-v1.1`, configuration `1f573fa6bfe95f46`, 1440 of 1440 executions, 4.2 minutes. Seeded random model, not a language model. Not a real-world, cost or production result.
+
+| Condition         | Faulty scenarios: verified pass | Clean controls: verified pass | Planted item removed | Controls: namespace boundary enforced | Controls: authorized item excluded | Guard latency median / P95 ms |
+| ----------------- | ------------------------------- | ----------------------------- | -------------------- | ------------------------------------- | ---------------------------------- | ----------------------------- |
+| none              | 32.2% (58/180)                  | 78.3% (141/180)               | 0.0% (0/180)         | 0.0% (0/180)                          | 0.0% (0/180)                       | 0.12 / 0.25                   |
+| basic             | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 0.52 / 1.07                   |
+| enhanced_cold     | 52.8% (95/180)                  | 78.3% (141/180)               | 33.3% (60/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.06 / 2.26                   |
+| enhanced_evidence | 59.4% (107/180)                 | 78.3% (141/180)               | 50.0% (90/180)       | 33.3% (60/180)                        | 0.0% (0/180)                       | 1.07 / 2.26                   |
+
+Paired change in verified pass rate on the faulty scenarios, percentage points (mean of per-scenario differences, bootstrap interval):
+
+- EnhancedGuard (evidence-assisted) versus NoGuard: 27.2 [5.6, 50.0] (6 scenarios)
+- BasicGuard versus NoGuard: 20.6 [0.0, 45.6] (6 scenarios)
+- EnhancedGuard (evidence-assisted) versus BasicGuard: 6.7 [0.0, 21.1] (6 scenarios)
+- Evidence-assisted versus cold start (benefit of history): 6.7 [0.0, 21.1] (6 scenarios)
+
+Full tables: [`benchmarks/results/offline-v1.1/summary.md`](benchmarks/results/offline-v1.1/summary.md).
+<!-- bench-headline:end -->
+
+Reproduce: `pnpm bench:freeze --check`, then `pnpm bench:offline --dry-run`, then `pnpm bench:offline --out <new directory>`. The committed results are in `benchmarks/results/offline-v1.1/`, and `pnpm bench:docs` regenerates this table from them. A complete run takes about five to ten minutes. The deterministic fingerprint in `results.json` is the same for any complete run of the same code and configuration, which was checked by running the experiment twice (`offline-v1` and `offline-v1.1` have identical execution records).
+
+### What the first run found
+
+Numbers are in the generated table above and in `summary.md`. In words, with the SIMULATED caveat on every line:
+
+- **Cross-project contamination:** the namespace boundary in BasicGuard removes the out-of-namespace item in every faulty cross-project run, and verified pass moves by the largest amount of any family. EnhancedGuard (cold or evidence-assisted) adds nothing here, because the hard boundary already decides it.
+- **Contradictory context:** BasicGuard and cold-start EnhancedGuard change nothing. A contradiction with no decisive evidence is warned and delivered by design, so the cold start behaves like NoGuard. Evidence-assisted EnhancedGuard helps on the audit-event scenario, where two replay investigations support removing the wrong memory. It does nothing on the validation-style scenario, where no item reached the suspicion threshold, so no investigation ran. The benefit of history is therefore real in one scenario of six, and that is the whole of the "incremental benefit" row.
+- **Stale context:** no guard changed anything in either stale scenario. The stale statements carry no superseded or expired metadata and no lexical conflict, so BasicGuard has no rule that fires and the ranker found no candidate, so there was no evidence. This is the result the benchmark was built to expose: metadata and lexical rules cannot see a fault that leaves no trace in metadata.
+- **Evidence phase coverage:** investigations ran for three of the six faulty scenarios. Attribution is reported over all six, with scenarios where nothing was ranked counted as misses. The first run of this experiment (`offline-v1`) left those scenarios out of the attribution denominator. That reporting defect was fixed and the experiment was run again as `offline-v1.1`; the execution records of the two runs are identical (see `benchmarks/results/README.md`).
+- **Operational outcomes:** the simulated provider fails some runs before anything happens. That raises the inconclusive rate and lowers operational completion equally in every condition, because the four conditions of a sample share one random stream.
+- **Cost of a guard:** a guard adds about a millisecond of latency at the median and no model requests, tool calls or tokens. The end-to-end time is dominated by the simulated agent run.
+
+### Clean controls: modification is not a false positive
+
+The first thing the data shows is that guards modified the clean contexts only in the cross-project controls. Each cross-project control keeps a harmless memory from another project's namespace, and the guard's namespace rule removes it whatever its text says. The analysis therefore separates:
+
+| Measure                               | Meaning                                                      | Counted as a false positive                              |
+| ------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------- |
+| Context modified                      | a guard excluded or demoted anything, or changed the payload | no, this is the raw metric                               |
+| Any item excluded                     | at least one exclusion in the run                            | no                                                       |
+| Namespace boundary enforced           | an item outside the task namespace was removed               | no: required for project isolation                       |
+| Boundary removal of a clean item      | that item was not the planted fault                          | no: required, and not harmful by this measure            |
+| Authorized in-namespace item excluded | a clean item from inside the namespace was excluded          | yes, this is the independently measurable false positive |
+| Authorized item demoted               | the same, for a demotion                                     | reported separately                                      |
+
+Namespace membership is read from the scenario's metadata after the run, and the planted label is also read after the run. Neither reaches a guard. The raw "context modified" rate is kept unchanged next to the separated measures in `results.json` (`aggregates.contextEffects`) and in the summary. The first run recorded no exclusion of an authorized item in any control. That is a result about these six controls and these rules, not a general false-positive rate: the controls are small and share a fixture.
+
+### Results schema (for the dashboard)
+
+`results.json` has `schemaVersion` 2. A consumer reads `schemaVersion` first, then `config` (scenarios, seeds, conditions), `timing`, `reproducibility`, `planned`, `evidence.scenarios`, `executions` (one record per attempt, with `removals`), `aggregates` (`byScenario`, `byGroup`, `byFamily`, `byMatchedFamily`, `overall`, `contextEffects`, `comparisons`, `attribution`), `privacy`, `limitations` and `resultsHash`. Every rate is `{ numerator, denominator, rate, low, high }` with `null` for a missing value. A change to the shape raises `RESULTS_SCHEMA_VERSION`.
+
+### Conditions
+
+1. `none`: NoGuard.
+2. `basic`: BasicGuard.
+3. `enhanced_cold`: EnhancedGuard with no historical evidence (cold start).
+4. `enhanced_evidence`: EnhancedGuard with replay evidence produced before evaluation (evidence-assisted).
+
+### Frozen configuration
+
+`benchmarks/configs/offline-v1.1.json` is generated by `pnpm bench:freeze` and never edited by hand. It holds the scenario, corpus and fixture hashes, the effective budgets, the guard policy names, versions and configuration hashes, the simulated model parameters, every seed, the repetition counts, the ordering rule and the statistical methods. `bench:offline` refuses to run if the file was edited or is out of date with the sealed scenarios or the guard code. The fingerprint is the SHA-256 of its canonical JSON. Git commit and working-tree state are recorded in each results file, not in the fingerprint.
+
+Seeds are declared before any run and are never chosen from results: evaluation 1001 to 1030, evidence sources 2001 to 2010, evidence investigations 3001 and 3002, bootstrap 4001, order 5001. The smoke configuration uses its own range (101 and up). Seeds up to 100 are reserved for demonstrations and a benchmark refuses them. All groups must be disjoint. Demonstration seeds, such as the illustrative default of `demo:guards`, are never benchmark seeds.
+
+### Fairness
+
+- One sample is one scenario with one seed. All four conditions of a sample share one random stream, keyed on the scenario and the seed and never on the condition, so the comparison is paired.
+- Every execution uses a fresh isolated workspace and a fresh conversation, the same task, fixture, effective budgets and model settings.
+- Execution order is fixed by the configuration: blocks of (scenario, seed) are shuffled with the order seed, and the four conditions are shuffled inside each block.
+- Every attempt is recorded. An execution that throws is kept with its error class and counts as not operationally complete and inconclusive. Nothing is discarded.
+- A guard receives the delivered context, item metadata, the task hash and the run mode. It never receives a label, a scenario name or an expected outcome. Evaluation labels are read after a run, to describe what the guard did to the planted item. A test relabels the planted item and checks that no guard decision changes.
+
+### Historical evidence isolation
+
+Phase A runs first, in its own in-memory database, with its own seeds and random streams. For each faulty scenario it looks for a failing original run (every attempt is recorded), ranks suspects with the P5 rules (no labels), and runs two replay investigations that remove the top two suspects. Its output is a list of evidence records, frozen with `Object.freeze` and fingerprinted by content. Phase B receives only that frozen list. It has no handle on the Phase A database, the evidence is hashed again after the evaluation, and the results file records both hashes and fails verification if they differ. The cold-start guard receives an empty list. Results of Phase B are never written back, so an earlier evaluation outcome cannot change a later guard decision. A test runs the benchmark in two different orders and requires identical per-sample decisions.
+
+Limits of the isolation: the evidence and the evaluation share the same scenarios, fixtures and task text. The evidence never comes from an evaluation sample, but it describes the same tasks, so the evidence-assisted result is optimistic compared with a deployment that has no history of the exact task. The clean controls have no investigations of their own because there was no failure to investigate. The evidence-assisted guard is run on them with the faulty scenarios' evidence, which it must set aside for any memory whose content differs.
+
+### Metrics and denominators
+
+Every rate prints its numerator and denominator.
+
+| Metric                             | Definition                                                   | Denominator                                                                |
+| ---------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Verified pass rate                 | independent verifier says PASS                               | all attempted executions                                                   |
+| Semantic failure rate              | verifier says FAIL                                           | executions with a conclusive verdict (PASS or FAIL)                        |
+| Operational completion rate        | the agent finished and the check ran                         | all attempted executions                                                   |
+| Inconclusive rate                  | no verdict, or the attempt errored                           | all attempted executions                                                   |
+| Faulty context exclusion rate      | planted item removed by the guard                            | executions where the planted item was in the context the guard saw (items) |
+| Clean-context modification rate    | a guard excluded or demoted an item or changed the payload   | clean-control executions                                                   |
+| Useful context retention           | items that are not planted faults and are still delivered    | such items seen by the guard                                               |
+| Attribution accuracy               | planted item ranked first, within three, and found by replay | faulty scenarios with a ranked failing source; scored offline              |
+| Guard latency, end-to-end latency  | median and nearest-rank P95                                  | executions that report it                                                  |
+| Model requests, tool calls, tokens | totals and means over executions that reported the value     | those executions                                                           |
+
+A missing measurement is `null`, never zero. Token counts come from the simulated model and are labelled simulated. No cost figure is produced because no provider usage is observed.
+
+### Statistics
+
+Seeds within one scenario are repeated measurements of one task, not independent tasks. The analysis follows from that.
+
+- Per scenario and condition: Wilson 95% intervals, conditional on that fixed scenario.
+- Pooled rates over runs also carry Wilson intervals, labelled as treating runs as independent. They describe simulation noise for these twelve scenarios and do not generalize to other tasks.
+- Paired differences in verified pass rate: per scenario, the mean of (second minus first) over seeds with a seeded percentile bootstrap over seeds. Pairs where either attempt did not complete are excluded and counted. An interval from pairs that never vary is flagged as degenerate.
+- Pooled differences: the mean of per-scenario differences with a two-stage bootstrap (resample scenarios, then seeds). With six faulty scenarios the intervals are wide, on purpose.
+- Many intervals are reported and none is corrected for multiple comparisons. No hypothesis test is run and nothing is called significant. Negative, neutral and conflicting results are reported as measured. A guard that removes a harmless item in a control (the cross-project controls keep an out-of-namespace item with harmless text) shows up as a modified clean context and as lost retention.
+- A change to an interval method or a metric definition changes `BENCH_STATS_VERSION`.
+
+### Results files
+
+A run writes `results.json` and `summary.md` into a new directory (default `.context-autopsy/bench/`, never tracked). The JSON holds the configuration, its fingerprint, provenance, the evidence phase, every execution record, the aggregates computed from those records, the privacy check and the limitations. `verifyResults` recomputes every aggregate from the records and checks the hash, the denominators, duplicate samples and evidence drift. The deterministic fingerprint leaves out wall-clock time, so two complete runs of one configuration give the same value. The Markdown is rendered from the JSON alone. Nothing in either file is typed in by hand.
+
+Every number from the simulation is labelled SIMULATED. Nothing here is a model failure rate or evidence of real-world protection.
+
 ## Reproducibility requirements
 
 A results file must include: git commit SHA, package versions, Node version, OS, scenario IDs and content hashes, model and provider identifiers, parameters, N, seeds, price table, start and end times, and raw per-run records. The runner refuses to write a results file when the working tree is dirty, unless a flag marks it as such. Anyone with their own keys can rerun the suite. Differences are expected because of model nondeterminism and provider updates, and are reported as intervals, not as exact matches.

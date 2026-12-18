@@ -7,9 +7,9 @@ Current milestone: **P4, in review.** P0 to P3 are complete.
 ## Dependency overview
 
 ```
-P0 ─> P1 ─> P2 ─> P3 ─> P4 ─> P5 ─> P6 ─> P7 ─> P9 ─> P10
-                   │                              ▲
-                   └──────────> P8 (needs P3, P5; completes after P7 data) ─┘
+P0 Ã¢â€â‚¬> P1 Ã¢â€â‚¬> P2 Ã¢â€â‚¬> P3 Ã¢â€â‚¬> P4 Ã¢â€â‚¬> P5 Ã¢â€â‚¬> P6 Ã¢â€â‚¬> P7 Ã¢â€â‚¬> P9 Ã¢â€â‚¬> P10
+                   Ã¢â€â€š                              Ã¢â€“Â²
+                   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬> P8 (needs P3, P5; completes after P7 data) Ã¢â€â‚¬Ã¢â€Ëœ
 ```
 
 P8 can start after P5, since it needs stored investigations. It needs P7 results to show benchmark views.
@@ -112,6 +112,8 @@ Acceptance:
 ## P7: Reproducible benchmark experiments
 
 Depends on: P4, P5, P6.
+
+Status: implemented and in review (pull request 7). The offline benchmark framework (P7A) and its first complete run (P7B) are done: a frozen configuration, isolated evidence and evaluation phases, interleaved execution, metrics with explicit denominators, paired and clustered intervals, verifiable results and `pnpm bench:offline`. Results for 1440 SIMULATED executions are committed in `benchmarks/results/offline-v1.1/`. Not done, by design: any run against a real model, any cost figure, and any claim of real-world accuracy. Those need a later milestone with real providers and explicit approval.
 
 Acceptance:
 
