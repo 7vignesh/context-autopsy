@@ -84,7 +84,7 @@ Laboratory runs add a `verification` span (op `context_autopsy.verification`) un
 
 A verified semantic failure and an infrastructure error look different in Sentry. A semantic failure ends with `lab.outcome_class = semantic_failure`, a `verification` span with `FAIL`, and **no error event**: the agent ran correctly and the check failed. An infrastructure error (for example quota) ends with `lab.outcome_class = infrastructure_error`, no verification span, and one error event whose message is only `agent run failed: <class>`.
 
-Not sent: expected values, observed values, check IDs, evidence (files and lines), source code, memory text, project names, scenario names or descriptions, paths, or any hash. Tests with ground-truth strings, source identifiers and memory text assert none appear in the outgoing items.
+The verdict is a static convention check result (see ARCHITECTURE.md), not a behavioral one. Not sent: expected values, observed values, check IDs, evidence (files and lines), source code, memory text, project names, scenario names or descriptions, paths, or any hash. Tests with ground-truth strings, source identifiers and memory text assert none appear in the outgoing items.
 
 ## Cost fields
 

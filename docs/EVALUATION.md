@@ -28,6 +28,16 @@ Stale items have **no** supersession metadata, as real obsolete memories usually
 
 Missing-context scenarios may be added later. Task difficulty is chosen so the unguarded agent is not artificially bad. If a baseline fails rarely, we report that rate as is. Scenarios where the baseline always passes tell us nothing about attribution and are reported separately.
 
+### What the verifiers claim
+
+Each scenario's verification spec is a static convention check on the final files (see ARCHITECTURE.md). A PASS means "the change has the shape the repository evidence calls for". A FAIL means a named check failed, with a category. Neither is a statement about runtime behavior, and no model-generated code is executed. A semantic failure is only reported when the agent finished within its budgets. Budget exhaustion, timeouts, cancellation, provider errors such as quota, and infrastructure errors produce an INCONCLUSIVE verdict and a different outcome class, never a semantic failure.
+
+The checks were tightened after review so that obvious shortcuts fail: for the audit scenarios the event name must be exactly `order.refunded` and the call must supply `orderId` and `amountCents` from the function's parameters (no unrelated event, no near-miss name, no spread, no constant); a validation throw must be conditional; the returned URL, date text and ID test must be the value that is actually returned; the shipping helper must add. Tests run these near-miss and weak implementations against the faulty scenarios and their controls.
+
+### The agent's own report
+
+A run result separates three facts about the agent: whether the loop **completed** (it ended on its own within every budget), whether a **final response** is present, and whether the text contains an **explicit success claim** (a rough per-sentence keyword check for words such as "done" or "all tests pass", ignoring negated sentences). "Added the helper." is a final response but not a success claim. None of the three is verification evidence, and the demo shows an agent that claims success while the verifier returns FAIL.
+
 ### Authoring a scenario
 
 1. Add a variant to `packages/autopsy/src/lab/catalog.ts`: task, planted item, neutral replacement, any supporting items, and a verification spec. Use neutral names (item IDs like `mem-p01`, source references that describe the document, no tags that hint at a role). The loader rejects items whose IDs, source references or tags contain role-revealing words, and a test checks item text too.
@@ -82,7 +92,7 @@ LLM output is stochastic and not claimed to be deterministic. Each (scenario, co
 `pnpm lab:pilot --scenario <id> --confirm-live` runs exactly one scenario against the configured Gemini model. It exists so a person can look at one real run. It is not an experiment.
 
 - Requirements, all checked before any request: a scenario ID that exists, `--confirm-live`, `SENTRY_DSN`, `LLM_PROVIDER=google` (or unset) and a valid `GOOGLE_GENERATIVE_AI_API_KEY`. If anything is missing it exits with code 2 and lists everything missing.
-- Limits: at most 6 model requests (also enforced by the scenario schema and the request boundary), no retries, quota errors are not retried, no provider or model fallback, `LLM_MAX_OUTPUT_TOKENS` and `LLM_TIMEOUT_MS` can only lower the scenario budgets.
+- Limits: at most 6 model requests (also enforced by the scenario schema and the request boundary), no retries, quota errors are not retried, no provider or model fallback. `LLM_MAX_OUTPUT_TOKENS` and `LLM_TIMEOUT_MS` are caps: the run uses the lower of each cap and the scenario's own value, never more. An invalid cap (zero, negative, fractional, not a number) is rejected before any request. The limits that were actually used are stored with the execution.
 - Output: run ID, trace ID, model calls (with the cap), tool calls, tokens (`unknown` if the provider did not report them), latency, fault exposure, the verdict with failed-check categories, the outcome class, an explicit INCOMPLETE notice if the run did not reach a verdict, the flush status, and the Sentry dashboard check marked PENDING. Exit code 0 for a completed run (PASS or FAIL), 1 for an incomplete run or infrastructure error.
 - Data: the run is stored in the local database (`.context-autopsy/`, git-ignored) with mode `live`.
 - A PASS or FAIL from one run is one sample from a stochastic model. Do not quote it as a rate or as proof that the planted item did or did not matter. Use free-tier quota carefully: one invocation is up to 6 requests.
