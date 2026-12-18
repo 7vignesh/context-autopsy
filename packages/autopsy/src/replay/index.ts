@@ -61,14 +61,17 @@ export type {
 export { createStoreSink, reportFromStored, storableSpec, verifyStoredReport } from "./persist.js";
 export {
   REPORT_SCHEMA_VERSION,
+  PROVIDER_STOP_CLASSES,
   STATS_METHOD_VERSION,
   buildAttributionReport,
+  evidenceKind,
   classifyEvidence,
   runSample,
 } from "./report.js";
 export type {
   AttributionReport,
   Conclusion,
+  EvidenceKind,
   ConditionEvidence,
   ConditionReport,
   CountsReport,
@@ -80,3 +83,4 @@ export type {
 } from "./report.js";
 export { conductInvestigation } from "./conduct.js";
 export type { ConductOptions } from "./conduct.js";
+export { formatRanking, formatReport } from "./format.js";

@@ -29,6 +29,8 @@ export interface ConductOptions {
   readonly topCandidates?: number;
   /** Revisions to test whatever the rules say. */
   readonly selected?: readonly string[];
+  /** Age signals are measured against this time. Defaults to when the source run finished. */
+  readonly referenceTime?: string;
   readonly allowNonComparable?: boolean;
   readonly signal?: AbortSignal;
   readonly tempParent?: string;
@@ -68,7 +70,7 @@ export async function conductInvestigation(options: ConductOptions): Promise<Inv
           items: source.items,
           taskProject: options.loaded.scenario.context.project,
           metadata: metadataFromCorpus(options.loaded.scenario.context.items),
-          referenceTime: source.finishedAt,
+          referenceTime: options.referenceTime ?? source.finishedAt,
           failedObservations: source.failedObservations,
           ...(options.selected !== undefined ? { selected: options.selected } : {}),
         }),

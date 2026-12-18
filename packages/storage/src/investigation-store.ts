@@ -92,6 +92,8 @@ export interface NewCandidate {
 export interface NewCondition {
   readonly conditionId: string;
   readonly kind: "baseline" | "remove" | "replace" | "add";
+  /** Position in the plan, so conditions read back in the order they were planned. */
+  readonly ordinal: number;
   /** Target revision and the IDs and hashes of supplied items. Never their content. */
   readonly spec: unknown;
   readonly manifest: unknown;
@@ -358,12 +360,13 @@ export class SqliteInvestigationStore {
       for (const c of conditions) {
         assertNoContent(c.spec);
         this.db.run(
-          `INSERT INTO investigation_conditions (investigation_id, condition_id, kind, spec_json, manifest_json)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO investigation_conditions (investigation_id, condition_id, kind, ordinal, spec_json, manifest_json)
+           VALUES (?, ?, ?, ?, ?, ?)`,
           [
             investigation.investigationId,
             c.conditionId,
             c.kind,
+            c.ordinal,
             json(c.spec, "spec"),
             c.manifest === undefined ? undefined : json(c.manifest, "manifest"),
           ],
@@ -684,12 +687,13 @@ export class SqliteInvestigationStore {
         })),
       conditions: this.db
         .all(
-          "SELECT * FROM investigation_conditions WHERE investigation_id = ? ORDER BY condition_id",
+          "SELECT * FROM investigation_conditions WHERE investigation_id = ? ORDER BY ordinal, condition_id",
           [investigationId],
         )
         .map((c: Row) => ({
           conditionId: String(c["condition_id"]),
           kind: c["kind"] as NewCondition["kind"],
+          ordinal: Number(c["ordinal"]),
           spec: parse(c["spec_json"]),
           manifest: parse(c["manifest_json"]),
         })),

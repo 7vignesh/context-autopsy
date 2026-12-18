@@ -333,6 +333,9 @@ CREATE TABLE investigation_leases (
   expires_at TEXT NOT NULL
 ) STRICT;
 
+-- Conditions keep the order they were planned in.
+ALTER TABLE investigation_conditions ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0;
+
 -- A run can now be skipped because the provider failed (quota, rate limit, authentication).
 -- SQLite cannot change a CHECK, so the table is rebuilt with its rows, indexes and triggers.
 CREATE TABLE investigation_runs_v5 (

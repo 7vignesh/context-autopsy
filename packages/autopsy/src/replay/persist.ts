@@ -113,9 +113,10 @@ export function createStoreSink(store: SqliteInvestigationStore): InvestigationS
               },
         traceId: info.traceId,
       };
-      const conditions: NewCondition[] = plan.conditions.map((c) => ({
+      const conditions: NewCondition[] = plan.conditions.map((c, ordinal) => ({
         conditionId: c.id,
         kind: c.spec.type,
+        ordinal,
         spec: storableSpec(c.spec),
         manifest: info.manifests[c.id],
       }));

@@ -19,6 +19,7 @@
     "smoke:agent": "tsx scripts/smoke-agent.ts",
     "demo:provenance": "tsx scripts/demo-provenance.ts",
     "demo:failure": "tsx scripts/demo-failure.ts",
+    "demo:autopsy": "tsx scripts/demo-autopsy.ts",
     "lab:build": "tsx scripts/lab-build.ts",
     "lab:pilot": "tsx scripts/lab-pilot.ts",
     "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"

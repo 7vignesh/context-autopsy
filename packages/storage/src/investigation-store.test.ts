@@ -74,10 +74,17 @@ const investigation = (patch: Partial<NewInvestigation> = {}): NewInvestigation 
   ...patch,
 });
 const conditions: NewCondition[] = [
-  { conditionId: "baseline", kind: "baseline", spec: { type: "baseline" }, manifest: undefined },
+  {
+    conditionId: "baseline",
+    kind: "baseline",
+    ordinal: 0,
+    spec: { type: "baseline" },
+    manifest: undefined,
+  },
   {
     conditionId: "remove-1",
     kind: "remove",
+    ordinal: 1,
     spec: { type: "remove", revisionId: "a@1" },
     manifest: { schemaVersion: 1, type: "remove" },
   },
@@ -252,6 +259,31 @@ describe("SqliteInvestigationStore", () => {
     ).toThrow(/Invalid/);
   });
 
+  it("reads conditions back in the order they were planned, not alphabetically", () => {
+    const { store } = fresh();
+    const ordered: NewCondition[] = [
+      {
+        conditionId: "zeta",
+        kind: "baseline",
+        ordinal: 0,
+        spec: { type: "baseline" },
+        manifest: undefined,
+      },
+      {
+        conditionId: "alpha",
+        kind: "remove",
+        ordinal: 1,
+        spec: { type: "remove", revisionId: "a@1" },
+        manifest: undefined,
+      },
+    ];
+    store.begin(investigation(), [], ordered, [
+      { runIndex: 0, conditionId: "zeta", repetition: 1 },
+      { runIndex: 1, conditionId: "alpha", repetition: 1 },
+    ]);
+    expect(store.get(ID)!.conditions.map((c) => c.conditionId)).toEqual(["zeta", "alpha"]);
+  });
+
   it("refuses to begin the same investigation twice", () => {
     const { store } = fresh();
     store.begin(investigation(), [], conditions, runs);
@@ -263,6 +295,7 @@ describe("SqliteInvestigationStore", () => {
     const leaky: NewCondition = {
       conditionId: "replace-1",
       kind: "replace",
+      ordinal: 1,
       spec: { type: "replace", replacement: { itemId: "x", content: "the correction text" } },
       manifest: undefined,
     };
