@@ -498,3 +498,71 @@ export function renderSummary(results: BenchResults): string {
   lines.push("");
   return lines.join("\n");
 }
+
+export const HEADLINE_START = "<!-- bench-headline:start -->";
+export const HEADLINE_END = "<!-- bench-headline:end -->";
+
+/**
+ * The short table kept in the README and in EVALUATION.md. It is generated from the results file by
+ * `pnpm bench:docs` and a test checks that the documents still match it, so no number in a
+ * document is typed by hand.
+ */
+export function renderHeadline(results: BenchResults): string {
+  const a = results.aggregates;
+  const conds = results.config.conditions;
+  const lines: string[] = [];
+  lines.push(
+    `**SIMULATED.** \`${results.config.benchmarkId}\`, configuration \`${results.configFingerprint.slice(0, 16)}\`, ${results.planned.evaluationAttempted} of ${results.planned.evaluationExecutions} executions, ${(results.timing.durationMs / 60000).toFixed(1)} minutes. Seeded random model, not a language model. Not a real-world, cost or production result.`,
+  );
+  lines.push("");
+  lines.push(
+    "| Condition | Faulty scenarios: verified pass | Clean controls: verified pass | Planted item removed | Controls: namespace boundary enforced | Controls: authorized item excluded | Guard latency median / P95 ms |",
+  );
+  lines.push("|---|---|---|---|---|---|---|");
+  for (const c of conds) {
+    const f = a.byGroup.faulty[c]?.pooled;
+    const k = a.byGroup.control[c]?.pooled;
+    const e = a.contextEffects.control[c];
+    const o = a.overall[c];
+    if (f === undefined || k === undefined || e === undefined || o === undefined) continue;
+    lines.push(
+      `| ${c} | ${pct(f.verifiedPass)} | ${pct(k.verifiedPass)} | ${pct(f.faultyExclusion)} | ${pct(e.boundaryEnforcement)} | ${pct(e.authorizedExclusion)} | ${num(o.guardLatencyMs.median, 2)} / ${num(o.guardLatencyMs.p95, 2)} |`,
+    );
+  }
+  lines.push("");
+  const pick = (first: string, second: string): Comparison | undefined =>
+    a.comparisons.find((x) => x.first === first && x.second === second);
+  const row = (label: string, first: string, second: string): string => {
+    const c = pick(first, second);
+    return c === undefined ? "" : `- ${label}: ${interval(c.faultyScenarios)}`;
+  };
+  lines.push(
+    "Paired change in verified pass rate on the faulty scenarios, percentage points (mean of per-scenario differences, bootstrap interval):",
+  );
+  lines.push("");
+  lines.push(row("EnhancedGuard (evidence-assisted) versus NoGuard", "none", "enhanced_evidence"));
+  lines.push(row("BasicGuard versus NoGuard", "none", "basic"));
+  lines.push(
+    row("EnhancedGuard (evidence-assisted) versus BasicGuard", "basic", "enhanced_evidence"),
+  );
+  lines.push(
+    row(
+      "Evidence-assisted versus cold start (benefit of history)",
+      "enhanced_cold",
+      "enhanced_evidence",
+    ),
+  );
+  lines.push("");
+  lines.push(
+    `Full tables: [\`benchmarks/results/${results.config.benchmarkId}/summary.md\`](benchmarks/results/${results.config.benchmarkId}/summary.md).`,
+  );
+  return lines.join("\n");
+}
+
+/** Replaces the text between the markers. Returns undefined when the markers are missing. */
+export function withHeadline(document: string, headline: string): string | undefined {
+  const start = document.indexOf(HEADLINE_START);
+  const end = document.indexOf(HEADLINE_END);
+  if (start < 0 || end < start) return undefined;
+  return `${document.slice(0, start + HEADLINE_START.length)}\n${headline}\n${document.slice(end)}`;
+}

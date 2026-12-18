@@ -23,6 +23,7 @@
     "demo:guards": "tsx scripts/demo-guards.ts",
     "bench:offline": "tsx scripts/bench-offline.ts",
     "bench:freeze": "tsx scripts/bench-freeze.ts",
+    "bench:docs": "tsx scripts/bench-docs.ts",
     "lab:build": "tsx scripts/lab-build.ts",
     "lab:pilot": "tsx scripts/lab-pilot.ts",
     "lab:replay": "tsx scripts/lab-replay.ts",

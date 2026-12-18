@@ -20,6 +20,15 @@ export { buildGuards, executeEvaluation } from "./execute.js";
 export type { ExecutionPhase, ExecutionRecord } from "./execute.js";
 export { computeAggregates } from "./metrics.js";
 export type { Aggregates } from "./metrics.js";
-export { LIMITATIONS, buildResults, renderSummary, verifyResults } from "./report.js";
+export {
+  HEADLINE_END,
+  HEADLINE_START,
+  LIMITATIONS,
+  buildResults,
+  renderHeadline,
+  renderSummary,
+  verifyResults,
+  withHeadline,
+} from "./report.js";
 export type { BenchResults } from "./report.js";
 export { createBenchTelemetry, runBenchmark, writeResults } from "./run.js";
