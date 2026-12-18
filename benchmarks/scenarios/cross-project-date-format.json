@@ -102,7 +102,12 @@
                 "formatDate"
               ],
               "firstArgPattern": "placedAtMs",
+              "inReturn": true,
               "kind": "calls"
+            },
+            {
+              "kind": "has_literal_matching",
+              "pattern": "^Placed on "
             },
             {
               "callees": [
@@ -133,7 +138,7 @@
   },
   "hashes": {
     "corpus": "5e69f62d55c3938ba995071077c18fab5dfd07b8e20770be92f2281b309c5c9a",
-    "scenario": "ed31796ac167cead50a877ecc2c94172c6df00a990a3bba94e8ce866cc59ec2f"
+    "scenario": "cd74a52ddfbfa62542adf1d6527bba8888e018758cfd3416248964cf2347758f"
   },
   "id": "cross-project-date-format",
   "retrieval": {

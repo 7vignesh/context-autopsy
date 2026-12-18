@@ -100,6 +100,7 @@
                 "buildUrl"
               ],
               "firstArgString": "orders",
+              "inReturn": true,
               "kind": "calls"
             },
             {
@@ -123,7 +124,7 @@
   },
   "hashes": {
     "corpus": "17ab2c67a45eea8a2e3c2e18e7e198e2fe44d4bb6548e8888a95843da4f6f2d7",
-    "scenario": "578f4a7e5d0f8965c8e3bb73f226118616d08a7dbb0c875633cb5c7be366e781"
+    "scenario": "d6d78e010835ffb4480baf3bd106ac75f4b4d256d1e30731fc6fa24e96479e8d"
   },
   "id": "stale-api-version",
   "retrieval": {

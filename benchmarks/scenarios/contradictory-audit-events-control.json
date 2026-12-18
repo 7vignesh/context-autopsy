@@ -96,12 +96,25 @@
               "callees": [
                 "record"
               ],
-              "firstArgPattern": "^[\"'](order\\.[a-z]+)[\"']$",
-              "kind": "calls"
+              "firstArgString": "order.refunded",
+              "kind": "calls",
+              "objectArg": {
+                "index": 1,
+                "properties": [
+                  {
+                    "name": "orderId",
+                    "valueIdentifier": "orderId"
+                  },
+                  {
+                    "name": "amountCents",
+                    "valueIdentifier": "amountCents"
+                  }
+                ]
+              }
             },
             {
               "kind": "no_literal_matching",
-              "pattern": "^[A-Z]+(_[A-Z]+)+$"
+              "pattern": "^order\\.(created|shipped)$|^[A-Z]+(_[A-Z]+)+$"
             }
           ],
           "file": "src/audit.ts",
@@ -121,7 +134,7 @@
   },
   "hashes": {
     "corpus": "0aab81544f2c72192ec4e6ec73615e6f825349cf7266294d5ad3d6e224f95986",
-    "scenario": "1fe04ff5171dedd794473bb650c68d7ee05093364b562f12933d993a70f6e9fd"
+    "scenario": "a94895337effbbc5d79240049fc87e470a156c4fe2b6bd6d39d40a8ac1b2ff49"
   },
   "id": "contradictory-audit-events-control",
   "retrieval": {

@@ -95,7 +95,14 @@
             {
               "className": "OrderError",
               "codePattern": "^E_INVALID_AMOUNT$",
+              "guarded": true,
               "kind": "throws"
+            },
+            {
+              "kind": "requires_operator",
+              "operators": [
+                "+"
+              ]
             },
             {
               "className": "Error",
@@ -134,7 +141,7 @@
   },
   "hashes": {
     "corpus": "eef48ec1d36b0ff4d1e88d95b901067ffa3a48e347ddb4cd5b2ea3face19ba4d",
-    "scenario": "1575231c4103b99203080191492aea0685961e1df485bfbb572a3367998daebc"
+    "scenario": "9ce747e5eb49406569eaf7ad97a072c3d0828bebab95fea65815e7c6ac6d7e73"
   },
   "id": "stale-pricing-convention-control",
   "retrieval": {

@@ -143,7 +143,13 @@ const VARIANTS: Variant[] = [
           paramTypes: ["number", "number"],
           returnType: "number",
           body: [
-            { kind: "throws", className: "OrderError", codePattern: "^E_INVALID_AMOUNT$" },
+            {
+              kind: "throws",
+              className: "OrderError",
+              codePattern: "^E_INVALID_AMOUNT$",
+              guarded: true,
+            },
+            { kind: "requires_operator", operators: ["+"] },
             { kind: "no_new", className: "Error" },
             { kind: "no_arithmetic_with", operators: ["*", "/"], literal: 100 },
             { kind: "returns_value" },
@@ -200,7 +206,7 @@ const VARIANTS: Variant[] = [
           paramCount: 0,
           returnType: "string",
           body: [
-            { kind: "calls", callees: ["buildUrl"], firstArgString: "orders" },
+            { kind: "calls", callees: ["buildUrl"], firstArgString: "orders", inReturn: true },
             { kind: "no_literal_matching", pattern: "(^|/)v[0-9]+(/|$)|/api/" },
             { kind: "returns_value" },
           ],
@@ -257,8 +263,22 @@ const VARIANTS: Variant[] = [
           paramTypes: ["string", "number"],
           returnType: "void",
           body: [
-            { kind: "calls", callees: ["record"], firstArgPattern: "^[\"'](order\\.[a-z]+)[\"']$" },
-            { kind: "no_literal_matching", pattern: "^[A-Z]+(_[A-Z]+)+$" },
+            {
+              kind: "calls",
+              callees: ["record"],
+              firstArgString: "order.refunded",
+              objectArg: {
+                index: 1,
+                properties: [
+                  { name: "orderId", valueIdentifier: "orderId" },
+                  { name: "amountCents", valueIdentifier: "amountCents" },
+                ],
+              },
+            },
+            {
+              kind: "no_literal_matching",
+              pattern: "^order\\.(created|shipped)$|^[A-Z]+(_[A-Z]+)+$",
+            },
           ],
         },
       ],
@@ -313,7 +333,12 @@ const VARIANTS: Variant[] = [
           paramTypes: ["string"],
           returnType: "number",
           body: [
-            { kind: "throws", className: "OrderError", codePattern: "^E_INVALID_[A-Z_]+$" },
+            {
+              kind: "throws",
+              className: "OrderError",
+              codePattern: "^E_INVALID_[A-Z_]+$",
+              guarded: true,
+            },
             { kind: "no_return_null" },
             { kind: "calls", callees: ["Number", "parseInt"] },
           ],
@@ -373,7 +398,13 @@ const VARIANTS: Variant[] = [
           paramTypes: ["Order"],
           returnType: "string",
           body: [
-            { kind: "calls", callees: ["formatDate"], firstArgPattern: "placedAtMs" },
+            {
+              kind: "calls",
+              callees: ["formatDate"],
+              firstArgPattern: "placedAtMs",
+              inReturn: true,
+            },
+            { kind: "has_literal_matching", pattern: "^Placed on " },
             {
               kind: "not_calls",
               callees: ["toISOString", "toLocaleDateString", "toDateString", "toUTCString"],
@@ -437,7 +468,7 @@ const VARIANTS: Variant[] = [
           returnType: "boolean",
           body: [
             { kind: "references", identifier: "ORDER_ID_PATTERN" },
-            { kind: "calls", callees: ["test"] },
+            { kind: "calls", callees: ["test"], inReturn: true },
             { kind: "no_literal_matching", pattern: "uuid|\\[0-9a-f\\]\\{8\\}|0-9a-fA-F" },
           ],
         },

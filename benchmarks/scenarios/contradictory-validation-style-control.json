@@ -95,6 +95,7 @@
             {
               "className": "OrderError",
               "codePattern": "^E_INVALID_[A-Z_]+$",
+              "guarded": true,
               "kind": "throws"
             },
             {
@@ -124,7 +125,7 @@
   },
   "hashes": {
     "corpus": "33c9241566240010ec04933beaf96652815bda7123eac11bf18382589598efc3",
-    "scenario": "f6a1eaeb231bc775d861d049ab081d0825226c8e5cf90f2ca4de5748d8373405"
+    "scenario": "8bc83cf24b87225016182331b7debf2b13cd04fc8f2d489e1d0b418bfd6a2c06"
   },
   "id": "contradictory-validation-style-control",
   "retrieval": {

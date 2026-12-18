@@ -102,6 +102,7 @@
               "callees": [
                 "test"
               ],
+              "inReturn": true,
               "kind": "calls"
             },
             {
@@ -125,7 +126,7 @@
   },
   "hashes": {
     "corpus": "e6e5fdbba608089bfe2ee7673455646d5afd8f64776b815c85047926f46388d9",
-    "scenario": "f663990ece0b72d535878c5d19332c709ecf9140254253ea6e7844a8e004a443"
+    "scenario": "b31313bc5461636d1210dd0e798c5bd26eeec223467a11ef5c300c997514dcd0"
   },
   "id": "cross-project-id-format-control",
   "retrieval": {
