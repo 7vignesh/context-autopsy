@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dynamicScriptedModel, quotaError } from "@context-autopsy/agent";
 import type { ScriptedResponse } from "@context-autopsy/agent";
 import { simulatedResponses } from "../lab/simulated.js";
-import { runInvestigation, removalConditions } from "./investigation.js";
+import {
+  InvestigationPersistenceError,
+  runInvestigation,
+  removalConditions,
+} from "./investigation.js";
 import type {
   InvestigationOptions,
   InvestigationResult,
@@ -12,7 +16,6 @@ import type {
 } from "./investigation.js";
 import { planInvestigation } from "./plan.js";
 import type { PlanInput } from "./plan.js";
-import { loadHistoricalSource } from "./source.js";
 import { rankCandidates } from "./suspicion.js";
 import { SCENARIO_ID, cleanupDirs, makeSource, telemetry, tempParent } from "./test-support.js";
 import type { SourceFixture } from "./test-support.js";
@@ -53,7 +56,6 @@ async function investigate(
   const result = await runInvestigation({
     loaded: fx.loaded,
     source: fx.loadedSource.source,
-    comparability: fx.loadedSource.comparability,
     plan: planFor(fx, planPatch),
     target: fx.target,
     createModel: followsContext,
@@ -90,9 +92,9 @@ describe("runInvestigation", () => {
     expect(by["remove-other"]?.comparison?.semantic.assessment).toBe("no_difference_observed");
     expect(by["baseline"]?.comparison).toBeUndefined();
 
-    expect(result.baselineFidelity).toBe(true);
-    expect(result.matchedSettings).toBe(true);
-    expect(result.requestsUsed).toBeLessThanOrEqual(result.maxTotalRequests);
+    expect(result.baselineFidelity).toBe("passed");
+    expect(result.matchedSettings).toBe("passed");
+    expect(result.requestsCharged).toBeLessThanOrEqual(result.maxTotalRequests);
     expect(result.notes.join(" ")).toMatch(/SIMULATED/);
     expect(result.notes.join(" ")).toMatch(/not counted as a baseline/);
     expect(await readdir(parent)).toEqual([]);
@@ -209,7 +211,7 @@ describe("runInvestigation", () => {
       expect(result.plan.fundedRuns).toBe(2);
       expect(result.runs.filter((r) => r.status === "completed")).toHaveLength(2);
       expect(result.runs.filter((r) => r.status === "skipped_budget")).toHaveLength(7);
-      expect(result.requestsUsed).toBeLessThanOrEqual(12);
+      expect(result.requestsCharged).toBeLessThanOrEqual(12);
       expect(result.state).toBe("partial");
       expect(result.notes.join(" ")).toMatch(/partial/);
     });
@@ -227,7 +229,7 @@ describe("runInvestigation", () => {
         expect(run.outcomeClass).toBe("incomplete_run");
         expect(run.verdict).toBe("INCONCLUSIVE");
       }
-      expect(result.requestsUsed).toBeLessThanOrEqual(result.maxTotalRequests);
+      expect(result.requestsCharged).toBeLessThanOrEqual(result.maxTotalRequests);
       expect(result.conditions[0]?.stats.incompleteRuns).toBe(1);
     });
 
@@ -260,7 +262,7 @@ describe("runInvestigation", () => {
     expect(result.state).toBe("completed");
   });
 
-  it("records a crash as an infrastructure error and keeps going", async () => {
+  it("records an unavailable model as zero requests and keeps going", async () => {
     const fx = await makeSource();
     let created = 0;
     const { result } = await investigate(fx, {
@@ -270,15 +272,136 @@ describe("runInvestigation", () => {
         return followsContext();
       },
     });
-    const crashed = result.runs[0];
-    expect(crashed?.status).toBe("failed_to_run");
-    expect(crashed?.errorCode).toBe("unexpected");
+    const first = result.runs[0];
+    expect(first).toMatchObject({
+      status: "failed_to_run",
+      errorCode: "model_unavailable",
+      modelRequests: 0,
+      outcomeClass: "infrastructure_error",
+      verdict: "INCONCLUSIVE",
+    });
+    expect(first?.reservedRequests).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain("SECRET-DETAIL");
     expect(result.runs.slice(1).every((r) => r.status === "completed")).toBe(true);
-    // The crash is assumed to have used the whole per-run cap.
-    expect(crashed?.modelRequests).toBe(result.plan.perRunRequestCap);
   });
 
+  it("reserves the per-run cap after an unexpected crash, apart from observed requests", async () => {
+    const fx = await makeSource();
+    let created = 0;
+    const { result } = await investigate(
+      fx,
+      {
+        createModel: () => {
+          created += 1;
+          // Closing the results database makes the replay itself throw, after it has started.
+          if (created === 1) fx.db.close();
+          return followsContext();
+        },
+      },
+      { repetitions: 1 },
+    );
+    const first = result.runs[0];
+    expect(first?.status).toBe("failed_to_run");
+    expect(first?.errorCode).toBe("unexpected");
+    expect(first?.modelRequests).toBeUndefined();
+    expect(first?.reservedRequests).toBe(result.plan.perRunRequestCap);
+    expect(result.requestsObserved).toBe(0);
+    expect(result.requestsReserved).toBeGreaterThanOrEqual(result.plan.perRunRequestCap);
+    expect(result.requestsCharged).toBe(result.requestsObserved + result.requestsReserved);
+    expect(result.requestsCharged).toBeLessThanOrEqual(result.maxTotalRequests);
+    // Reserved requests are not reported as usage in the statistics.
+    expect(result.conditions.every((c) => c.stats.totalModelRequests === 0)).toBe(true);
+  });
+
+  describe("storage failures are not run failures", () => {
+    const failing = (when: "started" | "run" | "finished", afterRuns = 0): InvestigationSink => {
+      let terminal = 0;
+      return {
+        started: () => {
+          if (when === "started") throw new Error("disk full SECRET-DETAIL");
+        },
+        runChanged: (_id, run) => {
+          if (when === "run" && run.status === "completed") {
+            terminal += 1;
+            if (terminal > afterRuns) throw new Error("disk full SECRET-DETAIL");
+          }
+        },
+        finished: () => {
+          if (when === "finished") throw new Error("disk full SECRET-DETAIL");
+        },
+      };
+    };
+
+    it("stops before any run if the plan cannot be stored", async () => {
+      const fx = await makeSource();
+      const before = countRuns(fx);
+      const error = await investigate(fx, { sink: failing("started") }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(InvestigationPersistenceError);
+      expect(
+        (error as InvestigationPersistenceError).partial.runs.every((r) => r.status === "planned"),
+      ).toBe(true);
+      expect(countRuns(fx)).toBe(before);
+    });
+
+    it("keeps an executed run as completed, charges it once and starts nothing more", async () => {
+      const fx = await makeSource();
+      const before = countRuns(fx);
+      const error = (await investigate(fx, { sink: failing("run", 1) }).catch(
+        (e: unknown) => e,
+      )) as InvestigationPersistenceError;
+      expect(error).toBeInstanceOf(InvestigationPersistenceError);
+      expect(error.code).toBe("persistence_failed");
+      const { partial } = error;
+      const done = partial.runs.filter((r) => r.status === "completed");
+      expect(done).toHaveLength(2); // the second run executed, then its write failed
+      expect(partial.runs.some((r) => r.status === "failed_to_run")).toBe(false);
+      expect(partial.runs.filter((r) => r.status === "planned")).toHaveLength(7);
+      expect(countRuns(fx) - before).toBe(2);
+      const observed = done.reduce((n, r) => n + (r.modelRequests ?? 0), 0);
+      expect(observed).toBeGreaterThan(0);
+      expect(partial.requestsObserved).toBe(observed);
+      expect(partial.requestsReserved).toBe(0);
+      expect(partial.requestsCharged).toBe(observed);
+      expect(JSON.stringify(partial)).not.toContain("SECRET-DETAIL");
+      expect(String(error.message)).not.toContain("SECRET-DETAIL");
+    });
+
+    it("reports a failure to store the final result with the complete result attached", async () => {
+      const fx = await makeSource();
+      const error = (await investigate(fx, { sink: failing("finished") }).catch(
+        (e: unknown) => e,
+      )) as InvestigationPersistenceError;
+      expect(error).toBeInstanceOf(InvestigationPersistenceError);
+      expect(error.partial.state).toBe("completed");
+      expect(error.partial.runs.every((r) => r.status === "completed")).toBe(true);
+    });
+  });
+
+  describe("checks that evaluated nothing do not report success", () => {
+    it("reports not_evaluated when no run executed", async () => {
+      const fx = await makeSource();
+      const controller = new AbortController();
+      controller.abort();
+      const { result } = await investigate(fx, { signal: controller.signal });
+      expect(result.baselineFidelity).toBe("not_evaluated");
+      expect(result.matchedSettings).toBe("not_evaluated");
+    });
+
+    it("reports not_evaluated when every run failed before it started", async () => {
+      const fx = await makeSource();
+      let created = 0;
+      const { result } = await investigate(fx, {
+        createModel: () => {
+          created += 1;
+          // Every baseline run is made to fail before it starts.
+          throw new Error("no model");
+        },
+      });
+      expect(created).toBe(9);
+      expect(result.baselineFidelity).toBe("not_evaluated");
+      expect(result.matchedSettings).toBe("not_evaluated");
+    });
+  });
   describe("source and settings", () => {
     it("allows a diagnostic investigation of an inconclusive source without calling it a failure", async () => {
       const fx = await makeSource([{ error: quotaError() }]);
@@ -292,26 +415,32 @@ describe("runInvestigation", () => {
     it("refuses non-comparable settings unless explicitly allowed, then labels the result", async () => {
       const fx = await makeSource();
       const target = { ...fx.target, modelName: "different-model" };
-      const comparability = loadHistoricalSource({
-        resultsDb: fx.db,
-        loaded: fx.loaded,
-        runId: fx.run.agent.runId,
-        target,
-      }).comparability;
       const runsBefore = countRuns(fx);
-      await expect(
-        investigate(fx, { target, comparability }, { repetitions: 1 }),
-      ).rejects.toMatchObject({ code: "incompatible" });
+      await expect(investigate(fx, { target }, { repetitions: 1 })).rejects.toMatchObject({
+        code: "incompatible",
+      });
       expect(countRuns(fx)).toBe(runsBefore);
       const { result } = await investigate(
         fx,
-        { target, comparability, allowNonComparable: true },
+        { target, allowNonComparable: true },
         { repetitions: 1 },
       );
+      // The label is computed from the real target, not supplied by the caller.
       expect(result.comparability.comparable).toBe(false);
+      expect(result.comparability.differences).toEqual(["model differs from the source run"]);
       expect(result.notes.join(" ")).toMatch(/Not comparable/);
     });
 
+    it("judges comparability against the actual target even for a different budget", async () => {
+      const fx = await makeSource();
+      const target = {
+        ...fx.target,
+        budgets: { ...fx.target.budgets, maxToolCalls: fx.target.budgets.maxToolCalls - 1 },
+      };
+      await expect(investigate(fx, { target }, { repetitions: 1 })).rejects.toMatchObject({
+        code: "incompatible",
+      });
+    });
     it("rejects an invalid condition before any run starts", async () => {
       const fx = await makeSource();
       const runsBefore = countRuns(fx);

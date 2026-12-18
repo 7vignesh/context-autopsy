@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { reconstructContext } from "@context-autopsy/context";
 import type { AssemblySnapshot, ReconstructedItem } from "@context-autopsy/context";
-import { Db, SqliteLabStore, SqliteProvenanceStore } from "@context-autopsy/storage";
+import { SqliteLabStore, SqliteProvenanceStore } from "@context-autopsy/storage";
 import { VERIFIER_VERSION } from "@context-autopsy/verifier";
+import type { Db } from "@context-autopsy/storage";
 import type { Budgets } from "../lab/budgets.js";
 import type { LoadedScenario } from "../lab/load.js";
 import type { RunMode } from "../lab/runner.js";
@@ -78,7 +79,8 @@ export interface LoadedHistoricalSource {
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
-function sameBudgets(a: Budgets, b: Budgets): boolean {
+/** Field-by-field comparison, so a reordered or extended object can never compare equal by accident. */
+export function sameBudgets(a: Budgets, b: Budgets): boolean {
   return (
     a.maxModelCalls === b.maxModelCalls &&
     a.maxToolCalls === b.maxToolCalls &&
@@ -162,27 +164,45 @@ export function loadHistoricalSource(options: {
   if (execution.fixtureHash !== scenario.fixture.hash)
     throw new ReplayError("fixture_mismatch", "The source run used a different fixture");
 
-  const delivered = provenance
-    .listRequests(runId)
-    .filter((request) => request.attempted && request.snapshotId !== undefined);
-  const first = delivered[0];
+  const requests = provenance.listRequests(runId);
+  // Every request that mentions a snapshot must point at the same one. An attempted request with
+  // no snapshot beside others that have one is also inconsistent: the runtime always delivers it.
+  const referenced = requests.filter((request) => request.snapshotId !== undefined);
+  const delivered = requests.filter((request) => request.attempted);
+  const first = delivered.find((request) => request.snapshotId !== undefined);
   if (first === undefined || first.snapshotId === undefined)
     throw new ReplayError(
       "no_delivered_context",
       "The source run never delivered context to a model, so there is nothing to replay",
     );
-  if (delivered.some((request) => request.snapshotId !== first.snapshotId))
-    throw new ReplayError("evidence_corrupted", "The source run delivered more than one snapshot");
+  if (referenced.some((request) => request.snapshotId !== first.snapshotId))
+    throw new ReplayError("evidence_corrupted", "The source run references more than one snapshot");
+  if (delivered.some((request) => request.snapshotId === undefined))
+    throw new ReplayError(
+      "evidence_corrupted",
+      "An attempted request of the source run has no snapshot while others do",
+    );
 
   const snapshot = provenance.getSnapshot(first.snapshotId);
   if (snapshot === undefined) throw new ReplayError("evidence_missing", "The snapshot is missing");
   if (snapshot.runId !== runId)
     throw new ReplayError("evidence_corrupted", "The snapshot belongs to a different run");
-  if (first.contextPayloadHash !== snapshot.payloadHash)
-    throw new ReplayError(
-      "evidence_corrupted",
-      "The snapshot does not match the payload hash recorded with the request",
-    );
+  const snapshotRevisions = snapshot.included.map((entry) => entry.revisionId);
+  for (const request of referenced) {
+    if (request.contextPayloadHash !== snapshot.payloadHash)
+      throw new ReplayError(
+        "evidence_corrupted",
+        "A request's payload hash does not match the snapshot",
+      );
+    if (
+      request.deliveredRevisionIds.length !== snapshotRevisions.length ||
+      request.deliveredRevisionIds.some((id, i) => id !== snapshotRevisions[i])
+    )
+      throw new ReplayError(
+        "evidence_corrupted",
+        "A request's delivered items do not match the snapshot",
+      );
+  }
   let items: ReconstructedItem[];
   try {
     items = reconstructContext(snapshot);

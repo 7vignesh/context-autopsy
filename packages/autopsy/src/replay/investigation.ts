@@ -3,11 +3,11 @@ import { ContextError, applyIntervention } from "@context-autopsy/context";
 import type { InterventionManifest } from "@context-autopsy/context";
 import type { AgentModel } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
-import type { Telemetry } from "@context-autopsy/telemetry";
+import type { InvestigationHandle, Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
-import type { InvestigationPlan, PlannedRun } from "./plan.js";
+import type { ConditionSpec, InvestigationPlan, PlannedRun } from "./plan.js";
 import { runReplay } from "./replay-run.js";
-import { ReplayError } from "./source.js";
+import { ReplayError, compareWithSource, sameBudgets } from "./source.js";
 import type { Comparability, HistoricalSource, ReplayTarget } from "./source.js";
 import { compareConditions, summarizeCondition } from "./stats.js";
 import type {
@@ -17,9 +17,7 @@ import type {
   RunSample,
   RunVerdict,
 } from "./stats.js";
-import type { Candidate } from "./suspicion.js";
-import type { ConditionSpec } from "./plan.js";
-
+import type { Candidate, SuspicionReport } from "./suspicion.js";
 export type RunStatus =
   | "planned"
   | "running"
@@ -32,7 +30,14 @@ export type RunStatus =
   /** Not started because the request caps would be exceeded. */
   | "skipped_budget"
   /** Not started because the investigation was cancelled. */
-  | "skipped_cancelled";
+  | "skipped_cancelled"
+  /** Found still running when the investigation was reopened. Written only by recovery. */
+  | "interrupted"
+  /** Never started because the investigation was found abandoned. Written only by recovery. */
+  | "skipped_interrupted";
+
+/** `not_evaluated` means no run was available to check. It is never reported as success. */
+export type CheckState = "passed" | "failed" | "not_evaluated";
 
 export interface InvestigationRun {
   readonly index: number;
@@ -46,7 +51,13 @@ export interface InvestigationRun {
   readonly manifest?: InterventionManifest | undefined;
   readonly verdict?: RunVerdict | undefined;
   readonly outcomeClass?: RunOutcomeClass | undefined;
+  /** Requests seen to reach a provider. Undefined when this is not known (after a crash). */
   readonly modelRequests?: number | undefined;
+  /**
+   * Requests set aside against the cap because the real number is unknown. Only a crash after
+   * the run started sets it, to the per-run cap. It is a limit, not an observation.
+   */
+  readonly reservedRequests?: number | undefined;
   readonly inputTokens?: number | undefined;
   readonly outputTokens?: number | undefined;
   readonly latencyMs?: number | undefined;
@@ -71,7 +82,11 @@ export interface SourceSummary {
   readonly diagnostic: boolean;
 }
 
-/** Receives every state change, so a store can keep planned and actual executions. */
+/**
+ * Receives every state change, so a store can keep planned and actual executions. A sink that
+ * throws stops the investigation with an {@link InvestigationPersistenceError}. That is never
+ * counted as a failure of the run it was recording.
+ */
 export interface InvestigationSink {
   started?(info: {
     investigationId: string;
@@ -80,16 +95,20 @@ export interface InvestigationSink {
     comparability: Comparability;
     target: ReplayTarget;
     runs: readonly InvestigationRun[];
+    candidates: SuspicionReport | undefined;
+    traceId: string | undefined;
   }): void;
   runChanged?(investigationId: string, run: InvestigationRun): void;
   finished?(result: InvestigationResult): void;
 }
 
+/** Structural subset of the telemetry handle that the runner needs. */
+export type InvestigationTrace = Pick<InvestigationHandle, "phase" | "replay">;
+
 export interface InvestigationOptions {
   readonly investigationId?: string;
   readonly loaded: LoadedScenario;
   readonly source: HistoricalSource;
-  readonly comparability: Comparability;
   readonly plan: InvestigationPlan;
   readonly target: ReplayTarget;
   /** Called once per run, so no model state is shared between runs. */
@@ -101,6 +120,10 @@ export interface InvestigationOptions {
   /** Run even if the source and the replay settings differ. The result is then labelled. */
   readonly allowNonComparable?: boolean;
   readonly sink?: InvestigationSink;
+  /** The ranking the conditions came from, kept with the result. Optional. */
+  readonly candidates?: SuspicionReport;
+  /** Used internally to nest spans under an investigation that is already open. */
+  readonly trace?: InvestigationTrace;
 }
 
 export type InvestigationState = "completed" | "partial" | "cancelled";
@@ -119,18 +142,36 @@ export interface InvestigationResult {
   readonly seed: string;
   readonly plan: InvestigationPlan;
   readonly source: SourceSummary;
+  /** Computed from the source and the actual replay target, never taken from the caller. */
   readonly comparability: Comparability;
   readonly target: ReplayTarget;
   readonly runs: readonly InvestigationRun[];
   readonly conditions: readonly ConditionResult[];
-  /** Model requests that reached a provider across all runs. */
-  readonly requestsUsed: number;
+  /** Requests seen to reach a provider. */
+  readonly requestsObserved: number;
+  /** Requests set aside for runs that crashed, where the real number is unknown. */
+  readonly requestsReserved: number;
+  /** What counts against the cap: observed plus reserved. */
+  readonly requestsCharged: number;
   readonly maxTotalRequests: number;
-  /** Every baseline run delivered the source payload byte for byte. */
-  readonly baselineFidelity: boolean;
-  /** Every run used the same effective budgets as the source. */
-  readonly matchedSettings: boolean;
+  /** Baseline runs delivered the source payload byte for byte. `not_evaluated` if none ran. */
+  readonly baselineFidelity: CheckState;
+  /** Every executed run used the source's effective budgets. `not_evaluated` if none ran. */
+  readonly matchedSettings: CheckState;
   readonly notes: readonly string[];
+}
+
+/** The run happened or was recorded in memory, but a store failed to keep it. */
+export class InvestigationPersistenceError extends Error {
+  readonly code = "persistence_failed";
+  constructor(
+    /** What is known in memory, including every run that already executed. */
+    readonly partial: InvestigationResult,
+    options?: { cause?: unknown },
+  ) {
+    super("The investigation could not be stored", options);
+    this.name = "InvestigationPersistenceError";
+  }
 }
 
 /** One removal condition for each of the top candidates. Ranks become condition IDs. */
@@ -144,9 +185,16 @@ export function removalConditions(
   }));
 }
 
+/** Runs that started, so they count as attempts in the statistics. */
+const ATTEMPTED: ReadonlySet<RunStatus> = new Set([
+  "completed",
+  "cancelled",
+  "failed_to_run",
+  "interrupted",
+]);
+
 function sampleOf(run: InvestigationRun): RunSample | undefined {
-  if (run.status !== "completed" && run.status !== "cancelled" && run.status !== "failed_to_run")
-    return undefined;
+  if (!ATTEMPTED.has(run.status)) return undefined;
   return {
     verdict: run.verdict ?? "INCONCLUSIVE",
     outcomeClass: run.outcomeClass ?? "infrastructure_error",
@@ -166,8 +214,8 @@ export function summarizeInvestigation(input: {
   readonly target: ReplayTarget;
   readonly runs: readonly InvestigationRun[];
   readonly cancelled: boolean;
-  readonly baselineFidelity: boolean;
-  readonly matchedSettings: boolean;
+  readonly baselineFidelity: CheckState;
+  readonly matchedSettings: CheckState;
 }): InvestigationResult {
   const { plan, runs } = input;
   const statsFor = (id: string): ConditionStats =>
@@ -211,6 +259,8 @@ export function summarizeInvestigation(input: {
   if (input.target.mode === "simulated")
     notes.push("SIMULATED: runs used a scripted or stochastic fake model, not a real one.");
   notes.push("The source run is not counted as a baseline repetition.");
+  const observed = runs.reduce((total, r) => total + (r.modelRequests ?? 0), 0);
+  const reserved = runs.reduce((total, r) => total + (r.reservedRequests ?? 0), 0);
   return {
     investigationId: input.investigationId,
     state,
@@ -221,7 +271,9 @@ export function summarizeInvestigation(input: {
     target: input.target,
     runs,
     conditions,
-    requestsUsed: runs.reduce((total, r) => total + (r.modelRequests ?? 0), 0),
+    requestsObserved: observed,
+    requestsReserved: reserved,
+    requestsCharged: observed + reserved,
     maxTotalRequests: plan.maxTotalRequests,
     baselineFidelity: input.baselineFidelity,
     matchedSettings: input.matchedSettings,
@@ -229,7 +281,7 @@ export function summarizeInvestigation(input: {
   };
 }
 
-function summarizeSource(source: HistoricalSource): SourceSummary {
+export function summarizeSource(source: HistoricalSource): SourceSummary {
   return {
     runId: source.runId,
     scenarioId: source.scenarioId,
@@ -247,6 +299,13 @@ function summarizeSource(source: HistoricalSource): SourceSummary {
   };
 }
 
+const NO_TRACE: InvestigationTrace = {
+  phase: async (_phase, fn) => fn(),
+  replay: async (_info, fn) => fn(),
+};
+
+class ModelUnavailable extends Error {}
+
 /**
  * Runs a planned investigation: fresh runs of every condition, in the seeded order, each from
  * the recorded snapshot. Every run uses the same model settings, task, fixture, verifier and
@@ -254,10 +313,23 @@ function summarizeSource(source: HistoricalSource): SourceSummary {
  * that do not start are kept with a status, and cancelled or crashed runs are kept and counted.
  *
  * The investigation-wide request cap is enforced twice: a run starts only if the requests left
- * cover its per-run cap, and no more than the funded number of runs ever start.
+ * cover its per-run cap, and no more than the funded number of runs ever start. Requests are
+ * charged once, when a run finishes executing, before anything is persisted.
  */
 export async function runInvestigation(
   options: InvestigationOptions,
+): Promise<InvestigationResult> {
+  if (options.trace !== undefined) return executeInvestigation(options, options.trace);
+  const investigationId = options.investigationId ?? `inv_${randomUUID()}`;
+  return options.telemetry.investigate({ investigationId }, (handle) =>
+    executeInvestigation({ ...options, investigationId }, handle),
+  );
+}
+
+export async function executeInvestigation(
+  options: InvestigationOptions,
+  trace: InvestigationTrace = NO_TRACE,
+  traceId?: string,
 ): Promise<InvestigationResult> {
   const { plan, source, target } = options;
   if (plan.perRunRequestCap !== target.budgets.maxModelCalls)
@@ -265,27 +337,31 @@ export async function runInvestigation(
       "invalid_input",
       "The per-run request cap must equal the run's request budget",
     );
-  if (!options.comparability.comparable && options.allowNonComparable !== true)
+  // Comparability is judged against the settings this investigation will actually use.
+  const comparability = compareWithSource(source, target);
+  if (!comparability.comparable && options.allowNonComparable !== true)
     throw new ReplayError(
       "incompatible",
-      `The replay settings are not comparable with the source run: ${options.comparability.differences.join("; ")}`,
+      `The replay settings are not comparable with the source run: ${comparability.differences.join("; ")}`,
     );
   // Validate every condition against the recorded snapshot before any run starts.
-  for (const condition of plan.conditions) {
-    try {
-      applyIntervention(source.snapshot, condition.spec, {
-        runId: "preflight",
-        project: options.loaded.scenario.context.project,
-      });
-    } catch (error) {
-      if (error instanceof ContextError)
-        throw new ReplayError(
-          "invalid_input",
-          `Condition ${condition.id} is invalid: ${error.code}`,
-        );
-      throw error;
+  await trace.phase("intervention_preparation", () => {
+    for (const condition of plan.conditions) {
+      try {
+        applyIntervention(source.snapshot, condition.spec, {
+          runId: "preflight",
+          project: options.loaded.scenario.context.project,
+        });
+      } catch (error) {
+        if (error instanceof ContextError)
+          throw new ReplayError(
+            "invalid_input",
+            `Condition ${condition.id} is invalid: ${error.code}`,
+          );
+        throw error;
+      }
     }
-  }
+  });
 
   const investigationId = options.investigationId ?? `inv_${randomUUID()}`;
   const summary = summarizeSource(source);
@@ -295,27 +371,46 @@ export async function runInvestigation(
     repetition: p.repetition,
     status: "planned",
   }));
-  options.sink?.started?.({
-    investigationId,
-    plan,
-    source: summary,
-    comparability: options.comparability,
-    target,
-    runs,
-  });
-  const update = (run: InvestigationRun): void => {
+  let persistenceFailure: { cause: unknown } | undefined;
+  /** Runs a sink call. After the first failure nothing more is written and no run starts. */
+  const persist = (write: () => void): boolean => {
+    if (persistenceFailure !== undefined) return false;
+    try {
+      write();
+      return true;
+    } catch (cause) {
+      persistenceFailure = { cause };
+      return false;
+    }
+  };
+  persist(() =>
+    options.sink?.started?.({
+      investigationId,
+      plan,
+      source: summary,
+      comparability,
+      target,
+      runs,
+      candidates: options.candidates,
+      traceId,
+    }),
+  );
+  const update = (run: InvestigationRun): boolean => {
     runs = runs.map((r) => (r.index === run.index ? run : r));
-    options.sink?.runChanged?.(investigationId, run);
+    return persist(() => options.sink?.runChanged?.(investigationId, run));
   };
 
   const specs = new Map(plan.conditions.map((c) => [c.id, c.spec]));
-  const isAborted = (): boolean => options.signal?.aborted === true;
-  let requestsUsed = 0;
+  let charged = 0;
   let cancelled = false;
-  let baselineFidelity = true;
-  let matchedSettings = true;
+  let baselineChecked = 0;
+  let baselineFaulty = 0;
+  let settingsChecked = 0;
+  let settingsFaulty = 0;
+  const isAborted = (): boolean => options.signal?.aborted === true;
 
   for (const planned of plan.schedule) {
+    if (persistenceFailure !== undefined) break;
     const base = runs[planned.index] as InvestigationRun;
     if (isAborted()) {
       cancelled = true;
@@ -324,7 +419,7 @@ export async function runInvestigation(
     }
     if (
       planned.index >= plan.fundedRuns ||
-      plan.maxTotalRequests - requestsUsed < plan.perRunRequestCap
+      plan.maxTotalRequests - charged < plan.perRunRequestCap
     ) {
       update({ ...base, status: "skipped_budget" });
       continue;
@@ -334,73 +429,110 @@ export async function runInvestigation(
       update({ ...base, status: "failed_to_run", errorCode: "unknown_condition" });
       continue;
     }
-    update({ ...base, status: "running" });
+    if (!update({ ...base, status: "running" })) break;
+
+    // Execution. Only what happens in here can make a run fail.
+    let finished: InvestigationRun;
     try {
-      const replay = await runReplay({
-        loaded: options.loaded,
-        source,
-        spec,
-        model: options.createModel(planned),
-        target,
-        telemetry: options.telemetry,
-        resultsDb: options.resultsDb,
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-        ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
-      });
-      const agent = replay.run.agent;
-      const used = agent.requests.filter((r) => r.attempted).length;
-      requestsUsed += used;
-      const interrupted = isAborted() && agent.failureClass === "cancelled";
-      if (interrupted) cancelled = true;
-      const sameBudgets =
-        JSON.stringify(replay.run.effectiveBudgets) === JSON.stringify(target.budgets);
-      matchedSettings &&= sameBudgets;
-      if (spec.type === "baseline")
-        baselineFidelity &&=
-          replay.intervention.snapshot.payload === source.snapshot.payload &&
-          replay.intervention.snapshot.payloadHash === source.snapshot.payloadHash;
-      update({
-        ...base,
-        status: interrupted ? "cancelled" : "completed",
-        replayRunId: replay.runId,
-        snapshotId: replay.intervention.snapshot.snapshotId,
-        payloadHash: replay.intervention.snapshot.payloadHash,
-        manifest: replay.intervention.manifest,
-        verdict: replay.run.verdict.result,
-        outcomeClass: agent.outcomeClass,
-        modelRequests: used,
-        inputTokens: agent.usage?.inputTokens,
-        outputTokens: agent.usage?.outputTokens,
-        latencyMs: agent.latencyMs,
-        traceId: agent.traceId,
-      });
+      finished = await trace.replay(
+        { interventionType: spec.type, repetition: planned.repetition, runIndex: planned.index },
+        async () => {
+          let model: AgentModel;
+          try {
+            model = options.createModel(planned);
+          } catch {
+            throw new ModelUnavailable();
+          }
+          const replay = await runReplay({
+            loaded: options.loaded,
+            source,
+            spec,
+            model,
+            target,
+            telemetry: options.telemetry,
+            resultsDb: options.resultsDb,
+            ...(options.signal !== undefined ? { signal: options.signal } : {}),
+            ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
+          });
+          const agent = replay.run.agent;
+          const used = agent.requests.filter((r) => r.attempted).length;
+          const interrupted = isAborted() && agent.failureClass === "cancelled";
+          settingsChecked += 1;
+          if (!sameBudgets(replay.run.effectiveBudgets, target.budgets)) settingsFaulty += 1;
+          if (spec.type === "baseline") {
+            baselineChecked += 1;
+            if (
+              replay.intervention.snapshot.payload !== source.snapshot.payload ||
+              replay.intervention.snapshot.payloadHash !== source.snapshot.payloadHash
+            )
+              baselineFaulty += 1;
+          }
+          return {
+            ...base,
+            status: interrupted ? "cancelled" : "completed",
+            replayRunId: replay.runId,
+            snapshotId: replay.intervention.snapshot.snapshotId,
+            payloadHash: replay.intervention.snapshot.payloadHash,
+            manifest: replay.intervention.manifest,
+            verdict: replay.run.verdict.result,
+            outcomeClass: agent.outcomeClass,
+            modelRequests: used,
+            inputTokens: agent.usage?.inputTokens,
+            outputTokens: agent.usage?.outputTokens,
+            latencyMs: agent.latencyMs,
+            traceId: agent.traceId,
+          } satisfies InvestigationRun;
+        },
+        (run) => ({
+          verdict: run.verdict ?? "INCONCLUSIVE",
+          outcomeClass: run.outcomeClass ?? "infrastructure_error",
+          modelRequests: run.modelRequests ?? 0,
+        }),
+      );
     } catch (error) {
-      // A run that could not execute still counts as an attempted, inconclusive run. If the
-      // failure came after requests may have been made, assume the whole per-run cap was used.
-      const known = error instanceof ReplayError;
-      if (!known) requestsUsed += plan.perRunRequestCap;
-      update({
+      const failed = (patch: Partial<InvestigationRun>): InvestigationRun => ({
         ...base,
         status: "failed_to_run",
         verdict: "INCONCLUSIVE",
         outcomeClass: "infrastructure_error",
-        modelRequests: known ? 0 : plan.perRunRequestCap,
-        errorCode: known ? error.code : "unexpected",
+        ...patch,
       });
+      if (error instanceof ModelUnavailable) {
+        // Nothing was sent: the request count is known to be zero.
+        finished = failed({ errorCode: "model_unavailable", modelRequests: 0 });
+      } else if (error instanceof ReplayError) {
+        finished = failed({ errorCode: error.code, modelRequests: 0 });
+      } else {
+        // The run may have sent requests before it crashed. The real number is unknown, so the
+        // whole per-run cap is set aside. It is a reservation, not an observation.
+        finished = failed({ errorCode: "unexpected", reservedRequests: plan.perRunRequestCap });
+      }
     }
+    if (finished.status === "cancelled") cancelled = true;
+    // Charge once, here. A failed write below must not charge again or lose the charge.
+    charged += (finished.modelRequests ?? 0) + (finished.reservedRequests ?? 0);
+    update(finished);
   }
 
   const result = summarizeInvestigation({
     investigationId,
     plan,
     source: summary,
-    comparability: options.comparability,
+    comparability,
     target,
     runs,
     cancelled,
-    baselineFidelity,
-    matchedSettings,
+    baselineFidelity:
+      baselineChecked === 0 ? "not_evaluated" : baselineFaulty === 0 ? "passed" : "failed",
+    matchedSettings:
+      settingsChecked === 0 ? "not_evaluated" : settingsFaulty === 0 ? "passed" : "failed",
   });
-  options.sink?.finished?.(result);
+  if (persistenceFailure !== undefined)
+    throw new InvestigationPersistenceError(result, { cause: persistenceFailure.cause });
+  const saved = persist(() => options.sink?.finished?.(result));
+  if (!saved && persistenceFailure !== undefined)
+    throw new InvestigationPersistenceError(result, {
+      cause: (persistenceFailure as { cause: unknown }).cause,
+    });
   return result;
 }

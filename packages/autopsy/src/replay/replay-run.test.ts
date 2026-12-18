@@ -3,7 +3,7 @@ import { quotaError, scriptedModel } from "@context-autopsy/agent";
 import { SqliteProvenanceStore } from "@context-autopsy/storage";
 import { runReplay } from "./replay-run.js";
 import type { ReplayRunOptions } from "./replay-run.js";
-import { ReplayError, compareWithSource, loadHistoricalSource } from "./source.js";
+import { ReplayError, compareWithSource, loadHistoricalSource, sameBudgets } from "./source.js";
 import { simulatedResponses } from "../lab/simulated.js";
 import {
   MODEL,
@@ -372,5 +372,113 @@ describe("replaying from a recorded snapshot", () => {
     expect(PROVIDER).toBe(result.run.agent.provider);
     expect(MODEL).toBe(result.run.agent.model);
     expect(targetFor(fx.loaded).budgets.maxModelCalls).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("every request that carried the snapshot is checked", () => {
+  const corrupted = expect.objectContaining({ code: "evidence_corrupted" }) as Error;
+  /** Edits the stored request rows. The guard triggers are removed first, as in the other tamper tests. */
+  async function tamperRequest(index: number, edit: string, value: string | null) {
+    const fx = await makeSource();
+    for (const row of fx.db.all(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='model_requests'",
+    ))
+      fx.db.run(`DROP TRIGGER ${String(row["name"])}`);
+    const rows = fx.db.all(
+      "SELECT request_id FROM model_requests WHERE run_id = ? ORDER BY request_index",
+      [fx.run.agent.runId],
+    );
+    expect(rows.length).toBeGreaterThan(1);
+    fx.db.run(`UPDATE model_requests SET ${edit} = ? WHERE request_id = ?`, [
+      value,
+      String(rows[index]?.["request_id"]),
+    ]);
+    return () =>
+      loadHistoricalSource({
+        resultsDb: fx.db,
+        loaded: fx.loaded,
+        runId: fx.run.agent.runId,
+        target: fx.target,
+      });
+  }
+
+  it("rejects a payload hash that differs on a later request", async () => {
+    expect(await tamperRequest(1, "context_payload_hash", "e".repeat(64))).toThrowError(corrupted);
+    expect(await tamperRequest(2, "context_payload_hash", null)).toThrowError(corrupted);
+  });
+
+  it("rejects a later request that points at a different snapshot", async () => {
+    const fx = await makeSource();
+    const other = await makeSource();
+    // Borrow a real snapshot row from a second database so that the foreign key holds.
+    for (const row of fx.db.all(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='model_requests'",
+    ))
+      fx.db.run(`DROP TRIGGER ${String(row["name"])}`);
+    const copy = other.db.get("SELECT * FROM assembly_snapshots", [])!;
+    fx.db.run(
+      "INSERT INTO agent_runs (run_id, conversation_id, provider, model, started_at, status) VALUES ('x', 'c', 'p', 'm', 'now', 'completed')",
+    );
+    fx.db.run(
+      "INSERT INTO assembly_snapshots (snapshot_id, run_id, retrieval_id, format_version, created_at, config_json, included_json, excluded_json, payload, payload_hash, payload_chars) VALUES ('asm_other', 'x', NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        Number(copy["format_version"]),
+        String(copy["created_at"]),
+        String(copy["config_json"]),
+        String(copy["included_json"]),
+        String(copy["excluded_json"]),
+        String(copy["payload"]),
+        String(copy["payload_hash"]),
+        Number(copy["payload_chars"]),
+      ],
+    );
+    const second = fx.db.all(
+      "SELECT request_id FROM model_requests WHERE run_id = ? ORDER BY request_index",
+      [fx.run.agent.runId],
+    )[1];
+    fx.db.run("UPDATE model_requests SET snapshot_id = 'asm_other' WHERE request_id = ?", [
+      String(second?.["request_id"]),
+    ]);
+    expect(() =>
+      loadHistoricalSource({
+        resultsDb: fx.db,
+        loaded: fx.loaded,
+        runId: fx.run.agent.runId,
+        target: fx.target,
+      }),
+    ).toThrowError(corrupted);
+  });
+
+  it("rejects a later request whose delivered items differ", async () => {
+    expect(await tamperRequest(1, "delivered_revision_ids_json", '["only@1"]')).toThrowError(
+      corrupted,
+    );
+  });
+
+  it("rejects an attempted request that carries no snapshot while others do", async () => {
+    expect(await tamperRequest(2, "snapshot_id", null)).toThrowError(corrupted);
+  });
+});
+
+describe("sameBudgets", () => {
+  const base = {
+    maxModelCalls: 6,
+    maxToolCalls: 14,
+    maxTotalTokens: 60000,
+    maxOutputTokens: 2048,
+    timeoutMs: 120000,
+  };
+  it("compares every field, whatever the key order", () => {
+    expect(
+      sameBudgets(base, {
+        timeoutMs: 120000,
+        maxOutputTokens: 2048,
+        maxTotalTokens: 60000,
+        maxToolCalls: 14,
+        maxModelCalls: 6,
+      }),
+    ).toBe(true);
+    for (const key of Object.keys(base) as (keyof typeof base)[])
+      expect(sameBudgets(base, { ...base, [key]: base[key] + 1 })).toBe(false);
   });
 });
