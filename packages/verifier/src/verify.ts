@@ -20,6 +20,8 @@ const DEFAULT_CATEGORY: Record<BodyRule["kind"], string> = {
   no_literal_matching: "forbidden_pattern",
   no_arithmetic_with: "forbidden_pattern",
   no_return_null: "convention_violation",
+  requires_operator: "missing_required_pattern",
+  has_literal_matching: "missing_required_pattern",
   returns_value: "convention_violation",
 };
 

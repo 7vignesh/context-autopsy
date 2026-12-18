@@ -120,6 +120,66 @@ function unwrap(node: ts.Expression): ts.Expression {
   }
 }
 
+/** True when the node is inside a return statement, or inside a concise arrow body. */
+function inReturnPosition(node: ts.Node, body: ts.Node): boolean {
+  // A concise arrow body is itself the returned expression, so everything in it is returned.
+  if (!ts.isBlock(body)) return true;
+  for (
+    let current: ts.Node | undefined = node;
+    current !== undefined && current !== body;
+    current = current.parent
+  ) {
+    if (ts.isReturnStatement(current)) return true;
+    if (ts.isFunctionLike(current)) return false;
+  }
+  return false;
+}
+/** True when the node sits inside an if, conditional expression or switch within the body. */
+function isGuarded(node: ts.Node, body: ts.Node): boolean {
+  for (
+    let current: ts.Node | undefined = node.parent;
+    current !== undefined && current !== body;
+    current = current.parent
+  ) {
+    if (
+      ts.isIfStatement(current) ||
+      ts.isConditionalExpression(current) ||
+      ts.isSwitchStatement(current)
+    )
+      return true;
+    if (ts.isFunctionLike(current)) return false;
+  }
+  return false;
+}
+
+function propertyName(name: ts.PropertyName): string | undefined {
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
+}
+
+/** True when `node` is an object literal that supplies `name` with the identifier `valueIdentifier`. */
+function suppliesProperty(
+  node: ts.Expression | undefined,
+  name: string,
+  valueIdentifier: string,
+): boolean {
+  if (node === undefined) return false;
+  const literal = unwrap(node);
+  if (!ts.isObjectLiteralExpression(literal)) return false;
+  return literal.properties.some((property) => {
+    if (ts.isShorthandPropertyAssignment(property))
+      return property.name.text === name && name === valueIdentifier;
+    if (ts.isPropertyAssignment(property)) {
+      const value = unwrap(property.initializer);
+      return (
+        propertyName(property.name) === name &&
+        ts.isIdentifier(value) &&
+        value.text === valueIdentifier
+      );
+    }
+    return false; // Spreads and methods cannot be shown to supply the property.
+  });
+}
+
 export function applyBodyRule(
   rule: BodyRule,
   body: ts.Node | undefined,
@@ -170,6 +230,15 @@ export function applyBodyRule(
           !new RegExp(rule.firstArgPattern).test(c.arguments[0]?.getText(source) ?? "")
         )
           return false;
+        if (rule.inReturn === true && !inReturnPosition(c, body)) return false;
+        const objectArg = rule.objectArg;
+        if (
+          objectArg !== undefined &&
+          !objectArg.properties.every((p) =>
+            suppliesProperty(c.arguments[objectArg.index], p.name, p.valueIdentifier),
+          )
+        )
+          return false;
         return true;
       });
       const seen = [...new Set(calls.map(calleeName).filter((n): n is string => n !== undefined))];
@@ -201,7 +270,11 @@ export function applyBodyRule(
           n.parent !== undefined &&
           ts.isThrowStatement(n.parent),
       );
-      const good = thrown.filter((n) => pattern.test(literalText(n.arguments?.[0]) ?? ""));
+      const good = thrown.filter(
+        (n) =>
+          pattern.test(literalText(n.arguments?.[0]) ?? "") &&
+          (rule.guarded !== true || isGuarded(n, body)),
+      );
       const codes = thrown.map((n) => literalText(n.arguments?.[0]) ?? "(not a string literal)");
       return {
         ok: good.length > 0,
@@ -277,6 +350,27 @@ export function applyBodyRule(
         evidence: bad.map(ev),
       };
     }
+    case "requires_operator": {
+      const found = binaries.filter((b) =>
+        (rule.operators as string[]).includes(b.operatorToken.getText(source)),
+      );
+      return {
+        ok: found.length > 0,
+        expected,
+        observed: found.length > 0 ? "operator used" : `none of ${rule.operators.join(" ")} used`,
+        evidence: found.map(ev),
+      };
+    }
+    case "has_literal_matching": {
+      const pattern = new RegExp(rule.pattern);
+      const found = literals.filter((l) => pattern.test(l.text));
+      return {
+        ok: found.length > 0,
+        expected,
+        observed: found.length > 0 ? "found" : "no matching literal",
+        evidence: found.map((l) => ev(l.node)),
+      };
+    }
     case "returns_value": {
       const good = returns.filter((r) => r.expression !== undefined);
       const arrowExpression = !ts.isBlock(body);
@@ -293,11 +387,11 @@ export function applyBodyRule(
 export function describeRule(rule: BodyRule): string {
   switch (rule.kind) {
     case "calls":
-      return `calls ${rule.callees.join(" or ")}${rule.firstArgString !== undefined ? ` with first argument "${rule.firstArgString}"` : ""}${rule.firstArgPattern !== undefined ? ` with first argument matching /${rule.firstArgPattern}/` : ""}`;
+      return `calls ${rule.callees.join(" or ")}${rule.firstArgString !== undefined ? ` with first argument "${rule.firstArgString}"` : ""}${rule.firstArgPattern !== undefined ? ` with first argument matching /${rule.firstArgPattern}/` : ""}${rule.inReturn === true ? " in a return" : ""}${rule.objectArg !== undefined ? ` with argument ${rule.objectArg.index + 1} supplying ${rule.objectArg.properties.map((p) => p.name).join(", ")}` : ""}`;
     case "not_calls":
       return `does not call ${rule.callees.join(" or ")}`;
     case "throws":
-      return `throws new ${rule.className}(code matching /${rule.codePattern}/)`;
+      return `throws${rule.guarded === true ? " conditionally" : ""} new ${rule.className}(code matching /${rule.codePattern}/)`;
     case "no_new":
       return `does not construct ${rule.className}`;
     case "references":
@@ -308,6 +402,10 @@ export function describeRule(rule: BodyRule): string {
       return `no ${rule.operators.join(" ")} arithmetic with ${rule.literal}`;
     case "no_return_null":
       return "never returns null, undefined or nothing";
+    case "requires_operator":
+      return `uses an operator from ${rule.operators.join(" ")}`;
+    case "has_literal_matching":
+      return `contains a literal matching /${rule.pattern}/`;
     case "returns_value":
       return "returns a value";
   }

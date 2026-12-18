@@ -365,3 +365,155 @@ describe("verdict handling", () => {
     ).toBe(false);
   });
 });
+
+describe("verify: stricter static convention rules", () => {
+  const audit: VerificationSpec = {
+    version: 1,
+    checks: [
+      {
+        id: "fn",
+        type: "ts_function",
+        file: "a.ts",
+        name: "logRefund",
+        body: [
+          {
+            kind: "calls",
+            callees: ["record"],
+            firstArgString: "order.refunded",
+            objectArg: {
+              index: 1,
+              properties: [
+                { name: "orderId", valueIdentifier: "orderId" },
+                { name: "amountCents", valueIdentifier: "amountCents" },
+              ],
+            },
+          },
+          { kind: "no_literal_matching", pattern: "^order\\.(created|shipped)$" },
+        ],
+      },
+    ],
+  };
+  const fn = (body: string) => ({
+    "a.ts": `export function logRefund(orderId: string, amountCents: number): void {\n${body}\n}\n`,
+  });
+  const failedIds = (files: Record<string, string>) =>
+    verify(audit, {}, files)
+      .checks.filter((c) => c.outcome === "fail")
+      .map((c) => c.id);
+
+  it("requires the exact event name and the fields, supplied from the parameters", () => {
+    expect(
+      verify(audit, {}, fn('record("order.refunded", { orderId, amountCents });')).result,
+    ).toBe("PASS");
+    expect(
+      verify(
+        audit,
+        {},
+        fn('record("order.refunded", { orderId: orderId, "amountCents": amountCents });'),
+      ).result,
+    ).toBe("PASS");
+  });
+
+  it.each([
+    ["an unrelated event", 'record("order.created", { orderId, amountCents });'],
+    ["a near-miss name", 'record("order.refund", { orderId, amountCents });'],
+    ["another casing", 'record("ORDER_REFUNDED", { orderId, amountCents });'],
+    ["a missing field", 'record("order.refunded", { orderId });'],
+    ["a field with the wrong value", 'record("order.refunded", { orderId, amountCents: 0 });'],
+    [
+      "fields supplied by spread",
+      'const fields = { orderId, amountCents }; record("order.refunded", { ...fields });',
+    ],
+    ["fields in the wrong argument", 'record("order.refunded", orderId, { amountCents });'],
+  ])("fails %s", (_label, body) => {
+    expect(verify(audit, {}, fn(body)).result).toBe("FAIL");
+  });
+
+  it("fails when an unrelated event is recorded in addition to the right one", () => {
+    const ids = failedIds(
+      fn(
+        'record("order.refunded", { orderId, amountCents });\nrecord("order.created", { orderId });',
+      ),
+    );
+    expect(ids).toEqual(["fn.rule_2"]);
+  });
+
+  it("requires a guarded throw, so an unconditional throw is not a validation", () => {
+    const spec: VerificationSpec = {
+      version: 1,
+      checks: [
+        {
+          id: "fn",
+          type: "ts_function",
+          file: "a.ts",
+          name: "f",
+          body: [{ kind: "throws", className: "E", codePattern: "^E_X$", guarded: true }],
+        },
+      ],
+    };
+    const run = (body: string) =>
+      verify(spec, {}, { "a.ts": `export function f(x: number): number {\n${body}\n}` }).result;
+    expect(run('if (x < 0) { throw new E("E_X"); } return x;')).toBe("PASS");
+    expect(run('return x < 0 ? (() => { throw new E("E_X"); })() : x;')).toBe("FAIL");
+    expect(run('throw new E("E_X");')).toBe("FAIL");
+  });
+
+  it("requires the call to be in a return, not just somewhere in the body", () => {
+    const spec: VerificationSpec = {
+      version: 1,
+      checks: [
+        {
+          id: "fn",
+          type: "ts_function",
+          file: "a.ts",
+          name: "f",
+          body: [
+            { kind: "calls", callees: ["buildUrl"], firstArgString: "orders", inReturn: true },
+          ],
+        },
+      ],
+    };
+    const run = (src: string) => verify(spec, {}, { "a.ts": src }).result;
+    expect(run('export function f(): string { return buildUrl("orders"); }')).toBe("PASS");
+    expect(run('export const f = (): string => buildUrl("orders");')).toBe("PASS");
+    expect(run('export function f(): string { return `${buildUrl("orders")}?x=1`; }')).toBe("PASS");
+    expect(
+      run('export function f(): string { const x = buildUrl("orders"); return "/api/orders"; }'),
+    ).toBe("FAIL");
+  });
+
+  it("requires an operator and a literal where a task states them", () => {
+    const spec: VerificationSpec = {
+      version: 1,
+      checks: [
+        {
+          id: "fn",
+          type: "ts_function",
+          file: "a.ts",
+          name: "f",
+          body: [
+            { kind: "requires_operator", operators: ["+"] },
+            { kind: "has_literal_matching", pattern: "^Placed on " },
+          ],
+        },
+      ],
+    };
+    expect(
+      verify(
+        spec,
+        {},
+        {
+          "a.ts":
+            'export function f(a: number, b: number): string { return "Placed on " + (a + b); }',
+        },
+      ).result,
+    ).toBe("PASS");
+    expect(
+      verify(
+        spec,
+        {},
+        { "a.ts": "export function f(a: number, b: number): string { return String(a); }" },
+      ).failed,
+    ).toBe(2);
+  });
+});

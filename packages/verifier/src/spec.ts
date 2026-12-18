@@ -39,6 +39,18 @@ export const bodyRuleSchema = z.discriminatedUnion("kind", [
     callees: z.array(identifier).min(1).max(8),
     firstArgString: z.string().max(100).optional(),
     firstArgPattern: regexSource.optional(),
+    /** The call must be inside a return statement (or be a concise arrow body). */
+    inReturn: z.boolean().optional(),
+    /** The argument at `index` must be an object literal that supplies these properties. */
+    objectArg: z
+      .strictObject({
+        index: z.number().int().min(0).max(5),
+        properties: z
+          .array(z.strictObject({ name: identifier, valueIdentifier: identifier }))
+          .min(1)
+          .max(8),
+      })
+      .optional(),
     category,
   }),
   z.strictObject({
@@ -50,6 +62,8 @@ export const bodyRuleSchema = z.discriminatedUnion("kind", [
     kind: z.literal("throws"),
     className: identifier,
     codePattern: regexSource,
+    /** The throw must be inside an if, conditional or switch, so it is not unconditional. */
+    guarded: z.boolean().optional(),
     category,
   }),
   z.strictObject({ kind: z.literal("no_new"), className: identifier, category }),
@@ -62,6 +76,12 @@ export const bodyRuleSchema = z.discriminatedUnion("kind", [
     category,
   }),
   z.strictObject({ kind: z.literal("no_return_null"), category }),
+  z.strictObject({
+    kind: z.literal("requires_operator"),
+    operators: z.array(z.enum(["*", "/", "+", "-"])).min(1),
+    category,
+  }),
+  z.strictObject({ kind: z.literal("has_literal_matching"), pattern: regexSource, category }),
   z.strictObject({ kind: z.literal("returns_value"), category }),
 ]);
 export type BodyRule = z.infer<typeof bodyRuleSchema>;
