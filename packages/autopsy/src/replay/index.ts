@@ -1,6 +1,6 @@
 export { runReplay } from "./replay-run.js";
 export type { ReplayRunOptions, ReplayRunResult } from "./replay-run.js";
-export { ReplayError, compareWithSource, loadHistoricalSource } from "./source.js";
+export { ReplayError, compareWithSource, loadHistoricalSource, sameBudgets } from "./source.js";
 export type {
   Comparability,
   HistoricalSource,
@@ -10,9 +10,18 @@ export type {
 } from "./source.js";
 export { MAX_CONDITIONS, MAX_REPETITIONS, MAX_RUN_REQUESTS, planInvestigation } from "./plan.js";
 export type { ConditionSpec, InvestigationPlan, PlanInput, PlannedRun } from "./plan.js";
-export { removalConditions, runInvestigation, summarizeInvestigation } from "./investigation.js";
+export {
+  InvestigationPersistenceError,
+  executeInvestigation,
+  outcomeAttributes,
+  removalConditions,
+  runInvestigation,
+  summarizeInvestigation,
+} from "./investigation.js";
 export type {
+  CheckState,
   ConditionResult,
+  PlannedManifest,
   InvestigationOptions,
   InvestigationResult,
   InvestigationRun,
@@ -49,3 +58,23 @@ export type {
   SuspicionInput,
   SuspicionReport,
 } from "./suspicion.js";
+export { createStoreSink, reportFromStored, storableSpec, verifyStoredReport } from "./persist.js";
+export {
+  REPORT_SCHEMA_VERSION,
+  STATS_METHOD_VERSION,
+  buildAttributionReport,
+  classifyEvidence,
+  runSample,
+} from "./report.js";
+export type {
+  AttributionReport,
+  Conclusion,
+  ConditionEvidence,
+  ConditionReport,
+  CountsReport,
+  EffectReport,
+  InterventionReport,
+  RateReport,
+  ReportInput,
+  ReportRun,
+} from "./report.js";

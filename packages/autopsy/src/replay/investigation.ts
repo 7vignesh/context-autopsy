@@ -3,20 +3,20 @@ import { ContextError, applyIntervention } from "@context-autopsy/context";
 import type { InterventionManifest } from "@context-autopsy/context";
 import type { AgentModel } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
-import type { InvestigationHandle, Telemetry } from "@context-autopsy/telemetry";
+import type {
+  InvestigationAttrs,
+  InvestigationHandle,
+  Telemetry,
+} from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
 import type { ConditionSpec, InvestigationPlan, PlannedRun } from "./plan.js";
 import { runReplay } from "./replay-run.js";
 import { ReplayError, compareWithSource, sameBudgets } from "./source.js";
 import type { Comparability, HistoricalSource, ReplayTarget } from "./source.js";
 import { compareConditions, summarizeCondition } from "./stats.js";
-import type {
-  Comparison,
-  ConditionStats,
-  RunOutcomeClass,
-  RunSample,
-  RunVerdict,
-} from "./stats.js";
+import type { Comparison, ConditionStats, RunOutcomeClass, RunVerdict } from "./stats.js";
+import { buildAttributionReport, runSample } from "./report.js";
+import type { AttributionReport } from "./report.js";
 import type { Candidate, SuspicionReport } from "./suspicion.js";
 export type RunStatus =
   | "planned"
@@ -97,13 +97,20 @@ export interface InvestigationSink {
     runs: readonly InvestigationRun[];
     candidates: SuspicionReport | undefined;
     traceId: string | undefined;
+    /** The intervention planned for each condition, without a result snapshot ID. */
+    manifests: Readonly<Record<string, PlannedManifest>>;
   }): void;
   runChanged?(investigationId: string, run: InvestigationRun): void;
   finished?(result: InvestigationResult): void;
 }
 
+/** The manifest of a planned condition. The result snapshot does not exist yet, so it is absent. */
+export type PlannedManifest = Omit<InterventionManifest, "resultSnapshotId"> & {
+  readonly resultSnapshotId?: undefined;
+};
+
 /** Structural subset of the telemetry handle that the runner needs. */
-export type InvestigationTrace = Pick<InvestigationHandle, "phase" | "replay">;
+export type InvestigationTrace = Pick<InvestigationHandle, "phase" | "replay" | "recordOutcome">;
 
 export interface InvestigationOptions {
   readonly investigationId?: string;
@@ -159,6 +166,8 @@ export interface InvestigationResult {
   /** Every executed run used the source's effective budgets. `not_evaluated` if none ran. */
   readonly matchedSettings: CheckState;
   readonly notes: readonly string[];
+  /** Versioned, reproducible attribution report. Built from the runs alone. */
+  readonly report: AttributionReport;
 }
 
 /** The run happened or was recorded in memory, but a store failed to keep it. */
@@ -185,26 +194,6 @@ export function removalConditions(
   }));
 }
 
-/** Runs that started, so they count as attempts in the statistics. */
-const ATTEMPTED: ReadonlySet<RunStatus> = new Set([
-  "completed",
-  "cancelled",
-  "failed_to_run",
-  "interrupted",
-]);
-
-function sampleOf(run: InvestigationRun): RunSample | undefined {
-  if (!ATTEMPTED.has(run.status)) return undefined;
-  return {
-    verdict: run.verdict ?? "INCONCLUSIVE",
-    outcomeClass: run.outcomeClass ?? "infrastructure_error",
-    modelRequests: run.modelRequests,
-    inputTokens: run.inputTokens,
-    outputTokens: run.outputTokens,
-    latencyMs: run.latencyMs,
-  };
-}
-
 /** Builds the typed result from the runs so far. Pure, so a partial investigation can be summarized. */
 export function summarizeInvestigation(input: {
   readonly investigationId: string;
@@ -216,6 +205,7 @@ export function summarizeInvestigation(input: {
   readonly cancelled: boolean;
   readonly baselineFidelity: CheckState;
   readonly matchedSettings: CheckState;
+  readonly candidates?: SuspicionReport | undefined;
 }): InvestigationResult {
   const { plan, runs } = input;
   const statsFor = (id: string): ConditionStats =>
@@ -224,7 +214,7 @@ export function summarizeInvestigation(input: {
       runs
         .filter((r) => r.conditionId === id)
         .flatMap((r) => {
-          const sample = sampleOf(r);
+          const sample = runSample(r);
           return sample === undefined ? [] : [sample];
         }),
     );
@@ -239,7 +229,7 @@ export function summarizeInvestigation(input: {
       comparison: c.id === baselineId ? undefined : compareConditions(baseline, stats),
     };
   });
-  const attempted = runs.filter((r) => sampleOf(r) !== undefined).length;
+  const attempted = runs.filter((r) => runSample(r) !== undefined).length;
   const state: InvestigationState = input.cancelled
     ? "cancelled"
     : attempted < plan.plannedRuns
@@ -261,6 +251,32 @@ export function summarizeInvestigation(input: {
   notes.push("The source run is not counted as a baseline repetition.");
   const observed = runs.reduce((total, r) => total + (r.modelRequests ?? 0), 0);
   const reserved = runs.reduce((total, r) => total + (r.reservedRequests ?? 0), 0);
+  const report = buildAttributionReport({
+    investigationId: input.investigationId,
+    state,
+    seed: plan.seed,
+    repetitions: plan.repetitions,
+    conditions: plan.conditions.map((c) => ({
+      id: c.id,
+      type: c.spec.type,
+      targetRevisionId:
+        c.spec.type === "remove" || c.spec.type === "replace" ? c.spec.revisionId : undefined,
+    })),
+    runs,
+    source: {
+      scenarioId: input.source.scenarioId,
+      result: input.source.result,
+      diagnostic: input.source.diagnostic,
+      mode: input.source.mode,
+    },
+    comparability: input.comparability,
+    baselineFidelity: input.baselineFidelity,
+    matchedSettings: input.matchedSettings,
+    requestsObserved: observed,
+    requestsReserved: reserved,
+    maxTotalRequests: plan.maxTotalRequests,
+    candidates: input.candidates,
+  });
   return {
     investigationId: input.investigationId,
     state,
@@ -278,6 +294,7 @@ export function summarizeInvestigation(input: {
     baselineFidelity: input.baselineFidelity,
     matchedSettings: input.matchedSettings,
     notes,
+    report,
   };
 }
 
@@ -302,8 +319,57 @@ export function summarizeSource(source: HistoricalSource): SourceSummary {
 const NO_TRACE: InvestigationTrace = {
   phase: async (_phase, fn) => fn(),
   replay: async (_info, fn) => fn(),
+  recordOutcome: () => undefined,
 };
 
+/** Aggregate, content-free facts about a result, for telemetry. */
+export function outcomeAttributes(result: InvestigationResult): InvestigationAttrs {
+  const sum = (pick: (c: ConditionStats) => number): number =>
+    result.conditions.reduce((n, c) => n + pick(c.stats), 0);
+  const cancelledRuns = result.runs.filter(
+    (r) => r.status === "cancelled" || r.status === "interrupted",
+  ).length;
+  const interventions = result.report.interventions;
+  const single = interventions.length === 1 ? interventions[0] : undefined;
+  const sumTokens = (key: "inputTokens" | "outputTokens"): number | undefined => {
+    const values = result.runs.flatMap((r) => (r[key] === undefined ? [] : [r[key] as number]));
+    return values.length === 0 ? undefined : values.reduce((a, b) => a + b, 0);
+  };
+  return {
+    state: result.state,
+    plannedRuns: result.plan.plannedRuns,
+    attemptedRuns: sum((c) => c.attempted),
+    completedRuns: sum((c) => c.completed),
+    conclusiveRuns: sum((c) => c.pass + c.fail),
+    inconclusiveRuns: sum((c) => c.inconclusive),
+    infrastructureErrors: sum((c) => c.infrastructureErrors),
+    cancelledRuns,
+    conditions: result.plan.conditions.length,
+    ...(result.report.candidates !== undefined
+      ? {
+          candidates: result.report.candidates.ranked.length,
+          candidatesInsufficient: result.report.candidates.insufficient,
+        }
+      : {}),
+    comparable: result.comparability.comparable,
+    diagnostic: result.source.diagnostic,
+    baselineFidelity: result.baselineFidelity,
+    matchedSettings: result.matchedSettings,
+    // One aggregate effect is only meaningful with a single intervention.
+    ...(single?.semantic.effectPp !== undefined ? { effectPp: single.semantic.effectPp } : {}),
+    ...(single?.operational.effectPp !== undefined
+      ? { operationalEffectPp: single.operational.effectPp }
+      : {}),
+    ...(single !== undefined ? { assessment: single.semantic.assessment } : {}),
+    modelRequests: result.requestsObserved,
+    ...(sumTokens("inputTokens") !== undefined
+      ? { inputTokens: sumTokens("inputTokens") as number }
+      : {}),
+    ...(sumTokens("outputTokens") !== undefined
+      ? { outputTokens: sumTokens("outputTokens") as number }
+      : {}),
+  };
+}
 class ModelUnavailable extends Error {}
 
 /**
@@ -322,7 +388,7 @@ export async function runInvestigation(
   if (options.trace !== undefined) return executeInvestigation(options, options.trace);
   const investigationId = options.investigationId ?? `inv_${randomUUID()}`;
   return options.telemetry.investigate({ investigationId }, (handle) =>
-    executeInvestigation({ ...options, investigationId }, handle),
+    executeInvestigation({ ...options, investigationId }, handle, handle.traceId),
   );
 }
 
@@ -345,13 +411,15 @@ export async function executeInvestigation(
       `The replay settings are not comparable with the source run: ${comparability.differences.join("; ")}`,
     );
   // Validate every condition against the recorded snapshot before any run starts.
+  const manifests: Record<string, PlannedManifest> = {};
   await trace.phase("intervention_preparation", () => {
     for (const condition of plan.conditions) {
       try {
-        applyIntervention(source.snapshot, condition.spec, {
+        const prepared = applyIntervention(source.snapshot, condition.spec, {
           runId: "preflight",
           project: options.loaded.scenario.context.project,
         });
+        manifests[condition.id] = { ...prepared.manifest, resultSnapshotId: undefined };
       } catch (error) {
         if (error instanceof ContextError)
           throw new ReplayError(
@@ -393,6 +461,7 @@ export async function executeInvestigation(
       runs,
       candidates: options.candidates,
       traceId,
+      manifests,
     }),
   );
   const update = (run: InvestigationRun): boolean => {
@@ -514,19 +583,26 @@ export async function executeInvestigation(
     update(finished);
   }
 
-  const result = summarizeInvestigation({
-    investigationId,
-    plan,
-    source: summary,
-    comparability,
-    target,
-    runs,
-    cancelled,
-    baselineFidelity:
-      baselineChecked === 0 ? "not_evaluated" : baselineFaulty === 0 ? "passed" : "failed",
-    matchedSettings:
-      settingsChecked === 0 ? "not_evaluated" : settingsFaulty === 0 ? "passed" : "failed",
-  });
+  const result = await trace.phase(
+    "attribution",
+    () =>
+      summarizeInvestigation({
+        investigationId,
+        plan,
+        source: summary,
+        comparability,
+        target,
+        runs,
+        cancelled,
+        baselineFidelity:
+          baselineChecked === 0 ? "not_evaluated" : baselineFaulty === 0 ? "passed" : "failed",
+        matchedSettings:
+          settingsChecked === 0 ? "not_evaluated" : settingsFaulty === 0 ? "passed" : "failed",
+        candidates: options.candidates,
+      }),
+    (r) => outcomeAttributes(r),
+  );
+  trace.recordOutcome(outcomeAttributes(result));
   if (persistenceFailure !== undefined)
     throw new InvestigationPersistenceError(result, { cause: persistenceFailure.cause });
   const saved = persist(() => options.sink?.finished?.(result));

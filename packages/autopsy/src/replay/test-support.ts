@@ -45,8 +45,9 @@ export interface SourceFixture {
 export async function makeSource(
   script?: ScriptedResponse[],
   loaded: LoadedScenario = scenarioById(SCENARIO_ID),
+  existingDb?: Db,
 ): Promise<SourceFixture> {
-  const db = Db.open({ path: ":memory:" });
+  const db = existingDb ?? Db.open({ path: ":memory:" });
   const run = await runScenario({
     loaded,
     model: scriptedModel(script ?? simulatedResponses(loaded.scenario.id, "bad")),
