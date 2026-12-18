@@ -53,6 +53,7 @@ export interface RunOutcome {
   /** An estimate from a caller-supplied price table. It is not a billed amount. */
   readonly estimatedCostUsd?: number;
   readonly context?: ContextStats;
+  readonly guard?: GuardStats;
   readonly lab?: LabOutcome;
 }
 
@@ -71,12 +72,26 @@ export interface ContextStats {
   readonly retrievalId?: string;
 }
 
-export const RUN_STAGES = ["retrieval", "assembly", "verification"] as const;
+export const RUN_STAGES = [
+  "retrieval",
+  "assembly",
+  "verification",
+  "guard",
+  "guard_conflicts",
+  "guard_evidence",
+  "guard_decisions",
+  "guard_remediation",
+] as const;
 export type RunStage = (typeof RUN_STAGES)[number];
 const STAGE_NAMES: Record<RunStage, string> = {
   retrieval: "context retrieval",
   assembly: "context assembly",
   verification: "verification",
+  guard: "context guard",
+  guard_conflicts: "conflict analysis",
+  guard_evidence: "historical evidence lookup",
+  guard_decisions: "guard decision processing",
+  guard_remediation: "remediation generation",
 };
 
 export const LAB_FAMILIES = ["stale", "contradictory", "cross_project", "clean_control"] as const;
@@ -105,6 +120,27 @@ export interface LabOutcome extends LabLabels {
   /** Primary semantic failure category, for example `convention_violation`. */
   readonly failureCategory?: string;
   readonly verifierVersion?: string;
+}
+
+/** What a context guard did, as counts and fixed labels. No revision IDs, text or evidence. */
+export interface GuardStats {
+  readonly mode?: "none" | "basic" | "enhanced";
+  readonly policyVersion?: string;
+  readonly itemsEvaluated?: number;
+  readonly allowed?: number;
+  readonly warned?: number;
+  readonly demoted?: number;
+  readonly excluded?: number;
+  readonly upstreamExcluded?: number;
+  readonly conflicts?: number;
+  readonly ambiguities?: number;
+  readonly evidenceAvailable?: boolean;
+  readonly evidenceRecords?: number;
+  /** 0 to 100. */
+  readonly payloadReductionPct?: number;
+  readonly payloadChanged?: boolean;
+  readonly latencyMs?: number;
+  readonly recommendations?: number;
 }
 
 export interface RunHandle {
@@ -653,6 +689,7 @@ export function outcomeAttributes(outcome: RunOutcome): Record<string, string | 
 
   if (outcome.context !== undefined) Object.assign(attrs, contextAttributes(outcome.context));
   if (outcome.lab !== undefined) Object.assign(attrs, labAttributes(outcome.lab));
+  if (outcome.guard !== undefined) Object.assign(attrs, guardAttributes(outcome.guard));
   if (outcome.estimatedCostUsd !== undefined) {
     attrs["context_autopsy.cost.estimated_usd"] = outcome.estimatedCostUsd;
     attrs["context_autopsy.cost.kind"] = "estimated";
@@ -675,6 +712,36 @@ export function contextAttributes(stats: ContextStats): Record<string, string | 
   set("requests_with_context", stats.requestsWithContext);
   set("snapshot_id", stats.snapshotId);
   set("retrieval_id", stats.retrievalId);
+  return attrs;
+}
+
+/** Maps guard facts to allowlisted attribute names. Unknown values are omitted, never zero. */
+export function guardAttributes(stats: GuardStats): Record<string, string | number | boolean> {
+  const attrs: Record<string, string | number | boolean> = {};
+  const set = (key: string, value: string | number | boolean | undefined): void => {
+    if (value !== undefined) attrs[`context_autopsy.guard.${key}`] = value;
+  };
+  set("mode", stats.mode);
+  set("policy_version", stats.policyVersion);
+  set("items_evaluated", stats.itemsEvaluated);
+  set("allowed", stats.allowed);
+  set("warned", stats.warned);
+  set("demoted", stats.demoted);
+  set("excluded", stats.excluded);
+  set("upstream_excluded", stats.upstreamExcluded);
+  set("conflicts", stats.conflicts);
+  set("ambiguities", stats.ambiguities);
+  set("evidence_available", stats.evidenceAvailable);
+  set("evidence_records", stats.evidenceRecords);
+  set(
+    "payload_reduction_pct",
+    stats.payloadReductionPct === undefined
+      ? undefined
+      : Math.round(stats.payloadReductionPct * 10) / 10,
+  );
+  set("payload_changed", stats.payloadChanged);
+  set("latency_ms", stats.latencyMs === undefined ? undefined : Math.round(stats.latencyMs));
+  set("recommendations", stats.recommendations);
   return attrs;
 }
 

@@ -8,6 +8,7 @@ import {
 import type {
   AssemblySnapshot,
   ContextItemInput,
+  GuardExecutionRecord,
   ContextItemRevision,
   ContextProvider,
   ProvenanceStore,
@@ -31,8 +32,15 @@ export class InMemoryProvenanceStore implements ProvenanceStore {
   readonly requests: RequestRecord[] = [];
   readonly transitions: RequestTransition[] = [];
   readonly toolExecutions: { runId: string; rows: readonly ToolExecutionRow[] }[] = [];
+  readonly guardExecutions: GuardExecutionRecord[] = [];
   /** Make a method throw, to test that provenance failures stop the run. */
-  failOn: "startRun" | "prepareRequest" | "transitionRequest" | "recordSnapshot" | undefined;
+  failOn:
+    | "startRun"
+    | "prepareRequest"
+    | "transitionRequest"
+    | "recordSnapshot"
+    | "recordGuardExecution"
+    | undefined;
 
   private maybeFail(method: NonNullable<InMemoryProvenanceStore["failOn"]>): void {
     if (this.failOn === method) throw new Error(`injected ${method} failure with SECRET-DETAIL`);
@@ -58,6 +66,10 @@ export class InMemoryProvenanceStore implements ProvenanceStore {
   transitionRequest(transition: RequestTransition): void {
     this.maybeFail("transitionRequest");
     this.transitions.push(transition);
+  }
+  recordGuardExecution(record: GuardExecutionRecord): void {
+    this.maybeFail("recordGuardExecution");
+    this.guardExecutions.push(record);
   }
   recordToolExecutions(runId: string, rows: readonly ToolExecutionRow[]): void {
     this.toolExecutions.push({ runId, rows });

@@ -1,9 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type { LanguageModel } from "ai";
 import type { Telemetry } from "@context-autopsy/telemetry";
-import { assembleContext, reconstructContext, traceExposure } from "@context-autopsy/context";
-import type { Exposure } from "@context-autopsy/context";
-import { contextAttributes, labAttributes } from "@context-autopsy/telemetry";
+import {
+  assembleContext,
+  reconstructContext,
+  runGuard,
+  toExecutionRecord,
+  traceExposure,
+} from "@context-autopsy/context";
+import type {
+  ContextGuard,
+  Exposure,
+  GuardExecutionMode,
+  GuardInput,
+  GuardResult,
+  GuardTrace,
+} from "@context-autopsy/context";
+import { contextAttributes, guardAttributes, labAttributes } from "@context-autopsy/telemetry";
+import type { GuardStats, RunStage } from "@context-autopsy/telemetry";
 import type { LabLabels, LabOutcome, LabOutcomeClass } from "@context-autopsy/telemetry";
 import type {
   AssemblySnapshot,
@@ -72,6 +86,22 @@ export interface FixtureVerification {
   readonly checks: Readonly<Record<string, boolean>>;
 }
 
+/**
+ * Protection applied to the context after retrieval and selection, before it is delivered. The
+ * guard is deterministic and makes no model call. It can only remove or reorder items that were
+ * already selected, so it never adds context and never backfills.
+ */
+export interface GuardOptions {
+  readonly guard: ContextGuard;
+  /** How this run executes. Replay evidence of the other kind never influences a decision. */
+  readonly executionMode: GuardExecutionMode;
+  readonly taskScopes?: readonly string[];
+  /** A hash of the task, so replay evidence is matched with the task it was measured on. */
+  readonly taskHash?: string;
+  /** The clock for validity checks. Defaults to now. Tests pass a fixed time. */
+  readonly now?: Date;
+}
+
 export interface ContextOptions {
   readonly provider: ContextProvider;
   /** The namespace to retrieve from. */
@@ -115,6 +145,11 @@ export interface AgentTaskOptions {
    * hash-checked before any request. Cannot be combined with context.
    */
   readonly fixedContext?: { readonly snapshot: AssemblySnapshot };
+  /**
+   * Run a context guard after assembly. Needs `context`. It is rejected together with
+   * `fixedContext`: a replay delivers exactly what was recorded, and a guard experiment is a new run.
+   */
+  readonly guard?: GuardOptions;
   /** Records runs, retrievals, snapshots and model requests. If recording fails, the run fails. */
   readonly provenance?: ProvenanceStore;
   readonly task: AgentTask;
@@ -151,6 +186,8 @@ export interface AgentExecutionResult {
    */
   readonly outcomeClass: LabOutcomeClass;
   readonly context: ContextRunSummary | undefined;
+  /** What the guard decided. Undefined when the run was not guarded. */
+  readonly guard: GuardResult | undefined;
   readonly requests: readonly RequestSummary[];
   readonly runId: string;
   readonly conversationId: string;
@@ -195,6 +232,14 @@ function validateTask(task: AgentTask): void {
     bad("A fixture directory is required");
 }
 
+function validateGuard(options: AgentTaskOptions): void {
+  if (options.guard === undefined) return;
+  if (options.fixedContext !== undefined)
+    throw new AgentError("configuration", "A guard cannot be combined with fixedContext");
+  if (options.context === undefined)
+    throw new AgentError("configuration", "A guard needs retrieved context to protect");
+}
+
 function validateFixedContext(options: AgentTaskOptions, runId: string): void {
   if (options.fixedContext === undefined) return;
   if (options.context !== undefined) {
@@ -229,6 +274,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
   let verification: FixtureVerification | undefined;
   let cleaned = false;
   let contextSummary: ContextRunSummary | undefined;
+  let guardResult: GuardResult | undefined;
   let snapshot: AssemblySnapshot | undefined;
   let retrievalMs: number | undefined;
   let retrievalResult: RetrievalResult | undefined;
@@ -334,6 +380,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
           }
           validateTask(options.task);
           validateFixedContext(options, runId);
+          validateGuard(options);
           if (options.signal?.aborted) throw new AgentError("cancelled", "Cancelled before start");
           if (options.context !== undefined) {
             const ctx = options.context;
@@ -385,8 +432,52 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                   }),
               )
               .catch(wrapContext);
-            const recorded = snapshot;
-            record(() => options.provenance?.recordSnapshot(recorded));
+            const assembled = snapshot;
+            if (options.guard !== undefined) {
+              if (options.signal?.aborted)
+                throw new AgentError("cancelled", "Cancelled before the guard");
+              const guarded = options.guard;
+              const input: GuardInput = {
+                runId,
+                executionMode: guarded.executionMode,
+                project: ctx.project,
+                now: guarded.now ?? new Date(),
+                retrieval,
+                baseline: assembled,
+                ...(guarded.taskScopes !== undefined ? { taskScopes: guarded.taskScopes } : {}),
+                ...(guarded.taskHash !== undefined ? { taskHash: guarded.taskHash } : {}),
+              };
+              const trace: GuardTrace = {
+                phase: (name, fn, describe) =>
+                  run.stage(
+                    `guard_${name}` as RunStage,
+                    async () => fn(),
+                    describe === undefined
+                      ? undefined
+                      : (r) => guardAttributes(describe(r) as GuardStats),
+                  ),
+              };
+              const outcome = await run
+                .stage(
+                  "guard",
+                  () => runGuard(guarded.guard, input, trace),
+                  (o) => guardAttributes(guardStats(o.result)),
+                )
+                .catch(wrapContext);
+              guardResult = outcome.result;
+              snapshot = outcome.outputSnapshot;
+              const output = outcome.outputSnapshot;
+              record(() => {
+                // The unguarded selection is kept when the guard changed it, so a decision can be traced.
+                if (output !== assembled) options.provenance?.recordSnapshot(assembled);
+                options.provenance?.recordSnapshot(output);
+                options.provenance?.recordGuardExecution?.(
+                  toExecutionRecord(outcome, guarded.guard, input),
+                );
+              });
+            } else {
+              record(() => options.provenance?.recordSnapshot(assembled));
+            }
             if (snapshot.payload !== undefined && snapshot.payloadHash !== undefined) {
               delivery = {
                 text: snapshot.payload,
@@ -584,6 +675,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
                 },
               }
             : {}),
+          ...(guardResult !== undefined ? { guard: guardStats(guardResult) } : {}),
           ...(options.lab !== undefined
             ? {
                 lab: {
@@ -641,6 +733,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
     exposure: finalExposure,
     outcomeClass,
     context: contextSummary,
+    guard: guardResult,
     requests: [...requestLog.entries()].map(([requestId, r]) => ({
       requestId,
       requestIndex: r.index,
@@ -666,6 +759,28 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
     verification,
     latencyMs: Math.round(performance.now() - started),
     workspaceCleanedUp: cleaned,
+  };
+}
+
+function guardStats(result: GuardResult): GuardStats {
+  const s = result.summary;
+  return {
+    mode: s.mode,
+    policyVersion: result.policyVersion,
+    itemsEvaluated: s.evaluated,
+    allowed: s.allowed,
+    warned: s.warned,
+    demoted: s.demoted,
+    excluded: s.excluded,
+    upstreamExcluded: s.upstreamExcluded,
+    conflicts: s.conflicts,
+    ambiguities: s.ambiguities,
+    evidenceAvailable: s.evidenceRecords > 0,
+    evidenceRecords: s.evidenceRecords,
+    payloadReductionPct: s.reductionPct,
+    payloadChanged: s.payloadChanged,
+    latencyMs: s.latencyMs,
+    recommendations: s.recommendations,
   };
 }
 
