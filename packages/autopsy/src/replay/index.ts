@@ -78,3 +78,5 @@ export type {
   ReportInput,
   ReportRun,
 } from "./report.js";
+export { conductInvestigation } from "./conduct.js";
+export type { ConductOptions } from "./conduct.js";

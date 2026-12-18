@@ -88,7 +88,7 @@ describe("buildAttributionReport", () => {
     const r = buildAttributionReport(base({ runs: runs([9, 1], [1, 9]) }));
     expect(r.conclusion).toBe("regression_supported");
     expect(r.interventions[0]?.semantic.effectPp).toBeCloseTo(-80);
-    expect(r.interventions[0]?.semantic.intervalHighPp!).toBeLessThan(0);
+    expect(r.interventions[0]?.semantic.intervalHighPp ?? 1).toBeLessThan(0);
   });
 
   it("reports a neutral effect without claiming there is none", () => {
@@ -135,7 +135,7 @@ describe("buildAttributionReport", () => {
     ];
     const r = buildAttributionReport(base({ runs: all }));
     expect(r.interventions[0]?.operational.assessment).toBe("supported_improvement");
-    expect(r.interventions[0]?.semantic.effectPp!).toBeLessThan(0);
+    expect(r.interventions[0]?.semantic.effectPp ?? 1).toBeLessThan(0);
     expect(r.interventions[0]?.evidence).toBe("conflicting_evidence");
     expect(r.conclusion).toBe("conflicting_evidence");
   });
