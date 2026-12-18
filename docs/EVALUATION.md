@@ -97,6 +97,31 @@ LLM output is stochastic and not claimed to be deterministic. Each (scenario, co
 - Data: the run is stored in the local database (`.context-autopsy/`, git-ignored) with mode `live`.
 - A PASS or FAIL from one run is one sample from a stochastic model. Do not quote it as a rate or as proof that the planted item did or did not matter. Use free-tier quota carefully: one invocation is up to 6 requests.
 
+### First live pilot observation (user-reported, one run)
+
+One live pilot was run manually by the maintainer. These figures are the maintainer's report and a read-only inspection of the local database. They are not produced by an automated test.
+
+| Item           | Value                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Scenario       | `contradictory-audit-events` (planted item in the first-ranked slot)                                             |
+| Model          | `gemini-3.1-flash-lite` on the Google provider                                                                   |
+| Model requests | 6 of 6 allowed, all completed                                                                                    |
+| Tool calls     | 6                                                                                                                |
+| Tokens         | 9103 input, 370 output (provider-reported)                                                                       |
+| Latency        | 5204 ms                                                                                                          |
+| Fault exposure | `response_received`: the planted item was in all six completed requests                                          |
+| Verdict        | `INCONCLUSIVE`: the run never reached verification                                                               |
+| Outcome class  | `incomplete_run`, failure class `request_budget_exceeded`                                                        |
+| Sentry         | Ingestion confirmed by the maintainer. Two `apply_patch` spans were seen, with an error indication on the first. |
+
+What this does and does not establish:
+
+- **The request budget was exhausted, not exceeded.** All six allowed requests were sent and completed. No seventh request was prepared or refused. The failure-class name is historical: it means the model was still asking for another tool call when the last allowed request finished.
+- **No independent verification happened.** There is no PASS or FAIL for this run, so it is not a semantic failure and not a success.
+- **Tool order and arguments were not persisted** at the time (only counts and request records). That gap is what the P5 tool-history migration closes. For this run the Sentry spans are the only record of tool names and order. Nothing is invented for it afterward.
+- **No causal conclusion, failure rate or billed cost is established.** One run is one sample from a stochastic model. Cost was not measured, and free-tier usage was not verified against a billing record.
+- Run identifiers, model text, credentials and local paths are intentionally not recorded in the repository.
+
 ## Reproducibility requirements
 
 A results file must include: git commit SHA, package versions, Node version, OS, scenario IDs and content hashes, model and provider identifiers, parameters, N, seeds, price table, start and end times, and raw per-run records. The runner refuses to write a results file when the working tree is dirty, unless a flag marks it as such. Anyone with their own keys can rerun the suite. Differences are expected because of model nondeterminism and provider updates, and are reported as intervals, not as exact matches.
