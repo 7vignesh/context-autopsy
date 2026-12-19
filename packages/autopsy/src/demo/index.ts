@@ -23,3 +23,11 @@ export {
 } from "./stochastic-model.js";
 export { GUARD_DEMO_DB_NAME, inspectGuardDemo, runGuardDemo } from "./guards-demo.js";
 export type { GuardDemoExport, GuardDemoOptions, GuardDemoSummary } from "./guards-demo.js";
+export {
+  FLAGSHIP_ID,
+  benchmarkOverview,
+  buildDemoDataset,
+  demoInvestigationId,
+  loadBenchmark,
+} from "./dashboard-dataset.js";
+export type { DatasetOptions } from "./dashboard-dataset.js";
