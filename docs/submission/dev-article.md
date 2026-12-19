@@ -24,7 +24,7 @@ Open <https://7vignesh.github.io/context-autopsy/>. It lands on “Audit event n
 
 ![Context Autopsy featured investigation](https://raw.githubusercontent.com/7vignesh/context-autopsy/main/docs/screenshots/p8a/investigation-top-1280.png)
 
-The summary answers what failed, which context was suspicious and what changed when context changed. The source run is a verified failure while the agent reported success. Two memories disagree on the audit event name; removing one improved the simulated pass rate, the other made it worse. Everything is **SIMULATED**.
+The summary answers what failed, which context was suspicious and what changed. The source run is a verified failure while the agent reported success. Two memories disagree on the audit event name; removing one improved the simulated pass rate, the other made it worse. Everything is **SIMULATED**.
 
 ## Code
 
@@ -62,7 +62,7 @@ An exact-key allowlist drops unknown attributes and bad values. Prompts, complet
 
 ## What the Traces Showed
 
-I ran one bounded live experiment with a predeclared scenario, intervention, seed and ceiling ([docs/LIVE-VALIDATION.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/LIVE-VALIDATION.md)): `gemini-3.1-flash-lite`, `stale-api-version`, removing `mem-a01@1`, three repetitions per side, at most six requests per run and 42 approved combined.
+I ran one bounded live experiment with a predeclared scenario, intervention, seed and ceiling ([docs/LIVE-VALIDATION.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/LIVE-VALIDATION.md)): `gemini-3.1-flash-lite`, `stale-api-version`, removing `mem-a01@1`, three repetitions per side, at most six requests per run and 42 approved.
 
 Both traces were confirmed in Sentry:
 
@@ -71,7 +71,7 @@ Both traces were confirmed in Sentry:
 | Source run    | `242ace28d978433bb3c210d1852d2a98` | 16 spans                                             |
 | Investigation | `9fb45eabf2b24f2c84ad9b3574638f6e` | 75 spans, 10 logs, 20 metrics, 28.28 s root duration |
 
-The waterfall shows investigation → phases → replay → agent → model/tool spans → verification; the source trace shows retrieval, assembly, agent and verification. Logs and metrics stay allowlisted, with no prompt or memory text.
+The source trace shows retrieval, assembly, agent and verification; the investigation waterfall shows phases → replay → agent → model/tool spans → verification. Logs and metrics stay allowlisted, with no prompt or memory text.
 
 ![Replay evidence drawer](https://raw.githubusercontent.com/7vignesh/context-autopsy/main/docs/screenshots/p8a/replay-evidence-1280.png)
 
@@ -86,13 +86,15 @@ The waterfall shows investigation → phases → replay → agent → model/tool
 
 The inconclusive removal run was an infrastructure error (`quota_exhausted`): excluded from the semantic rate. Every conclusive replay failed with `unrelated_change`. Against baseline: semantic +0.0 pp [−65.8, +65.8], operational +0.0 pp [−65.8, +56.1], assessment `insufficient_data`, evidence `insufficient_evidence`: “Not enough conclusive runs to compare. No conclusion is drawn.”
 
-Removing `mem-a01@1` is not shown to have fixed the failure, caused it or had no effect: the hypothesis was investigated but remained inconclusive. Two conclusive runs per side are below the minimum, the investigation is partial, and the source failure was an unrelated change. It used **34 of 42 approved requests** (6 source + 28 replay; ceiling 36); billed cost was **unmeasured**. It shows the bounded pipeline, verifier, replay, attribution and tracing end to end.
+Removing `mem-a01@1` is not shown to have fixed the failure or had no effect: the hypothesis was investigated but remained inconclusive. Two conclusive runs per side are below the minimum, the investigation is partial, and the source failure was an unrelated change. It used **34 of 42 approved requests** (6 source + 28 replay; ceiling 36); billed cost was **unmeasured**.
 
-### Trace-driven follow-up: write-scope enforcement (OFFLINE validation)
+### Trace-driven follow-up: write-scope enforcement (OFFLINE and one LIVE run)
 
-The source trace failed on an unintended change to `src/index.ts`; the live hypothesis about `mem-a01@1` stayed inconclusive. Context Autopsy now accepts an optional **operator-defined file-write scope**, off by default; here the operator allows only `src/api.ts`. `apply_patch` keeps its original single-file interface: reads still work, and an out-of-scope path is rejected as `write_scope_denied` before touching disk. Each single-file patch is all-or-nothing for its own edits; separate calls are not a transaction. The scope is stored locally and scoped runs are refused for replay rather than replayed unrestricted or labelled comparable.
+The source trace failed on an unintended change to `src/index.ts`; the live hypothesis about `mem-a01@1` stayed inconclusive. Context Autopsy now accepts an optional **operator-defined file-write scope**, off by default; here the operator allows only `src/api.ts`. `apply_patch` keeps its single-file interface: reads still work, and an out-of-scope path is rejected as `write_scope_denied` before touching disk. Each single-file patch is all-or-nothing for its own edits; separate calls are not a transaction. The scope is stored locally and scoped runs are refused for replay, not replayed unrestricted or labelled comparable.
 
-I validated this **OFFLINE with a scripted model**, same sealed scenario and unchanged verifier ([docs/FINAL-QA.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/FINAL-QA.md)). Unrestricted, the script edits both files and fails `only-target-changed` (7/8). With scope `src/api.ts`, the `src/index.ts` edit is rejected, the valid API change remains, and the verifier passes 8/8. A failing single-file patch changes no file and fails with missing function. The rejection appears in tool history and an in-memory Sentry check as an error-status tool span plus a PASS verification span, with no paths, scope metadata, source or patch text. This **SIMULATED / OFFLINE** validation covers the mechanism only, not model behavior; no new live request was made, and the P9B insufficient-evidence conclusion is unchanged.
+I first validated it **OFFLINE with a scripted model**, same sealed scenario and unchanged verifier ([docs/FINAL-QA.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/FINAL-QA.md)). Unrestricted, the script edits both files and fails `only-target-changed` (7/8). With scope `src/api.ts`, the `src/index.ts` edit is rejected, the valid API change remains, and the verifier passes 8/8. A failing patch changes no file and fails. That **SIMULATED / OFFLINE** validation covers the mechanism only, not model behavior.
+
+After PR #14 merged, I ran the one authorized **LIVE** confirmation with `gemini-3.1-flash-lite` (same scenario, budgets and scope; new isolated database; six-request ceiling). It used all six requests and ended **INCOMPLETE** (`request_budget_exceeded`) before verification: the verifier returned **INCONCLUSIVE** with no checks. The model attempted the out-of-scope `src/index.ts` edit twice; both calls were rejected as `write_scope_denied`, and only `src/api.ts` was written. Flush was `flushed` to trace `d186a55fd5b24e0095a9225887750cdb`; Sentry ingestion is **pending manual confirmation**. This incomplete run is not a PASS or FAIL, does not show the scope causes success or improves model behavior, and leaves the P9B **insufficient-evidence** conclusion unchanged.
 
 ## Traces and Screenshots
 
@@ -130,6 +132,6 @@ Paired change on faulty scenarios, percentage points (mean per-scenario differen
 
 Full tables: [`benchmarks/results/offline-v1.1/summary.md`](https://github.com/7vignesh/context-autopsy/blob/main/benchmarks/results/offline-v1.1/summary.md).
 
-These numbers describe a framework check over twelve fixed scenarios sharing tasks and fixtures, not real-model accuracy, cost or real-world protection. Intervals are approximate and uncorrected for multiple comparisons; clean controls are small; a harmless namespace-boundary removal is not a false positive; no cost is computed; guards changed nothing in stale and validation-style families; evidence-assisted results are optimistic because evidence and evaluation share task text ([docs/EVALUATION.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/EVALUATION.md)).
+These numbers describe a framework check over twelve fixed scenarios, not real-model accuracy, cost or real-world protection. Intervals are approximate and uncorrected for multiple comparisons; clean controls are small; a namespace-boundary removal is not a false positive; no cost is computed; guards changed nothing in stale and validation-style families; evidence-assisted results are optimistic because evidence and evaluation share task text ([docs/EVALUATION.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/EVALUATION.md)).
 
 #devchallenge #sentrychallenge

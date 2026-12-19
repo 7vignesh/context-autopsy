@@ -11,6 +11,15 @@ replay, agent, model, tool and verification span hierarchy. The result remains p
 insufficient evidence. See [Actual results (P9B)](#actual-results-p9b-2026-12-19) below; the
 predeclared plan is kept unchanged after it as the record of what was approved.
 
+A separate, later single authorized live write-scope confirmation was executed once on merged main
+`4f01b75ccf6c50e586084ea7532813efe2548dd0` on 2026-12-19 (one run, six-request ceiling, isolated
+database). It ended **INCOMPLETE** (`request_budget_exceeded`) with an **INCONCLUSIVE** verdict and
+no checks run; two attempted edits to `src/index.ts` were rejected as `write_scope_denied`, and only
+`src/api.ts` was written. Its trace ID is `d186a55fd5b24e0095a9225887750cdb`; telemetry flush was
+`flushed`, and **Sentry ingestion is pending manual confirmation**. See
+[Live write-scope confirmation](#live-write-scope-confirmation-2026-12-19-after-pr-14) below. The
+P9B record and conclusion are unchanged.
+
 No live model request or real Sentry event was made in P9A. This is exploratory evidence from one
 scenario, one model and at most three repetitions per condition. It is not a failure rate, an
 accuracy measurement or proof that a context item caused a failure. The offline benchmark
@@ -47,7 +56,7 @@ hard-coded version or `/api` literals. The verified failure is the additional ch
 `src/index.ts`: a genuine semantic failure under the verifier, not a budget stop and not
 `INCONCLUSIVE`. The source run is counted as the source only, never as a baseline repetition.
 
-### Follow-up after P9B (offline only; the P9B record above is unchanged)
+### Follow-up after P9B (offline regression and later live confirmation; P9B record unchanged)
 
 The source run's verified failure was the unintended change to `src/index.ts`. A follow-up adds an
 optional operator-defined file-write scope and an offline regression (`pnpm demo:write-scope`,
@@ -57,11 +66,10 @@ verifier with a scripted model. It shows the mechanism only: unrestricted, the s
 operator scope `src/api.ts`, that edit is rejected before writing and the verifier passes 8 of 8;
 a failing single-file patch changes no file and fails the verifier. The operator scope is recorded
 in local execution metadata, and a scoped run is explicitly refused for replay (it is never
-silently replayed as unrestricted or labelled comparable). This does not change the P9B
-experiment, its database or its **insufficient-evidence** conclusion, and no new live model request
-was made. A proposed bounded live confirmation (same scenario, provider and model; at most six
-requests; a separate isolated database) is documented in [FINAL-QA.md](FINAL-QA.md) and has not
-been executed.
+silently replayed as unrestricted or labelled comparable). The offline regression made no live
+request. A separate single live confirmation was later executed after PR #14 was merged; its
+actual result is in the next section and does not change the P9B experiment, its database or its
+**insufficient-evidence** conclusion.
 
 ### Live investigation
 
@@ -168,8 +176,73 @@ one failed request that returned `quota_exhausted`.
 - No benchmark scenario, verifier, budget, seed, guard policy or simulated result was changed;
   the SIMULATED offline-v1.1 benchmark remains the authoritative benchmark.
 
+## Live write-scope confirmation (2026-12-19, after PR #14)
+
+One authorized live confirmation was executed **once** on merged main
+`4f01b75ccf6c50e586084ea7532813efe2548dd0` with the exact command below. The target database was
+confirmed absent before the run; no retry, fallback, billing change, budget increase or replay
+investigation was performed. The P9B databases were not modified (SHA-256 before and after:
+`source.db` `add7805c1719d485ea99f94848bbb49adb46bd1bfb483fccf2c6d53f5e804aeb`,
+`investigation.db` `ea213ebe8164f13da074b0d0b8d0cb910c9c73ef7248473d213ec0f185228852`).
+
+```sh
+pnpm lab:pilot --scenario stale-api-version --confirm-live --db .context-autopsy/write-scope-live/source.db --write-scope src/api.ts
+```
+
+| Field              | Value                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scenario / model   | `stale-api-version`, Google / `gemini-3.1-flash-lite` (same as the P9B source run)                                                         |
+| Write scope        | `["src/api.ts"]` (operator-defined)                                                                                                        |
+| Effective budgets  | `maxModelCalls` 6, `maxToolCalls` 14, `maxTotalTokens` 60,000, `maxOutputTokens` 2,048, `timeoutMs` 60,000 ms — same as the P9B source run |
+| Run ID             | `240e21fc-a3f6-4e9e-825a-bf45ce4d6807`                                                                                                     |
+| Trace ID           | `d186a55fd5b24e0095a9225887750cdb`                                                                                                         |
+| Outcome class      | **incomplete_run** (`request_budget_exceeded`), exit code 1; the run did not reach verification                                            |
+| Verifier verdict   | **INCONCLUSIVE** — 0 passed, 0 failed, 0 errored, 0 checks; `run did not reach verification (request_budget_exceeded)`                     |
+| Files written      | `src/api.ts` (one successful `apply_patch`). `src/index.ts` was **not** modified.                                                          |
+| Unauthorized edits | Two `apply_patch` attempts on `src/index.ts` were attempted and both **rejected** with `write_scope_denied` (status `rejected`, 0 ms).     |
+| Model requests     | **6 of 6** cap used; all six requests completed; the loop stopped at the model request budget before a final response/verification         |
+| Tool calls         | 6: `list_files` 1 success, `read_file` 2 success, `apply_patch` 1 success (`src/api.ts`), `apply_patch` 2 rejected (`src/index.ts`)        |
+| Tokens             | 8,286 input, 278 output (provider-reported)                                                                                                |
+| Latency            | 34,247 ms                                                                                                                                  |
+| Fault exposure     | `response_received` (planted item `mem-a01@1` was attempted in a request)                                                                  |
+| Telemetry          | Flush `flushed`; trace `d186a55fd5b24e0095a9225887750cdb`; **Sentry ingestion pending manual confirmation**                                |
+
+Tool history as recorded in the isolated database:
+
+| #   | Tool          | Target         | Status       | Error code           | Summary                |
+| --- | ------------- | -------------- | ------------ | -------------------- | ---------------------- |
+| 1   | `list_files`  | `src`          | success      | —                    | recursive `false`      |
+| 2   | `read_file`   | `src/api.ts`   | success      | —                    | —                      |
+| 3   | `apply_patch` | `src/api.ts`   | success      | —                    | 1 edit, not a new file |
+| 4   | `read_file`   | `src/index.ts` | success      | —                    | —                      |
+| 5   | `apply_patch` | `src/index.ts` | **rejected** | `write_scope_denied` | 1 edit, not a new file |
+| 6   | `apply_patch` | `src/index.ts` | **rejected** | `write_scope_denied` | 1 edit, not a new file |
+
+### What this live run does and does not show
+
+- It is **one run**, and it is **incomplete**: the model used all six allowed requests and the
+  run stopped on `request_budget_exceeded` before reaching independent verification. The verifier
+  returned `INCONCLUSIVE` with no checks, so this is **not a semantic PASS or FAIL** and no file
+  outcome was judged by the verifier. The fact that `src/api.ts` was written does not establish
+  that the change would pass.
+- The model **did attempt** unauthorized writes: both `src/index.ts` `apply_patch` calls were
+  rejected as `write_scope_denied` before writing. This run therefore does not test or show a
+  pass without an unauthorized write attempt; it shows the scope refusing two attempted
+  unauthorized edits.
+- The run does not show that the scope causes success, improves model behavior, or is generally
+  effective. It is not a failure rate, an accuracy measurement, evidence of guard effectiveness or
+  proof of causation, and it does not change the P9B **insufficient-evidence** conclusion.
+- Sentry flush `flushed` does not prove ingestion. Ingestion of trace
+  `d186a55fd5b24e0095a9225887750cdb` remains **pending manual confirmation**; no live Sentry query
+  was made for this report.
+- The sealed scenario, verifier, budgets, benchmark seeds/results and P9B experiment database and
+  conclusion were not changed.
+
 ## Existing live evidence
 
+- Live write-scope confirmation (2026-12-19, after PR #14): one incomplete run above, verifier
+  `INCONCLUSIVE` (0 checks), two `write_scope_denied` rejections; Sentry ingestion pending manual
+  confirmation.
 - P9B: the partial live counterfactual investigation above (2026-12-19).
 - P1: one successful Gemini agent/tool smoke test (`pnpm smoke:agent`), with ingestion confirmed in
   Sentry. See [SENTRY.md](SENTRY.md).
@@ -181,6 +254,10 @@ one failed request that returned `quota_exhausted`.
 No other live counterfactual investigation has been completed.
 
 ## Predeclared plan (record of what was approved)
+
+This section records the P9B plan only. The later single live write-scope confirmation is recorded
+above under [Live write-scope confirmation](#live-write-scope-confirmation-2026-12-19-after-pr-14);
+no P9B setting was changed.
 
 ## Predeclared selection (before any execution)
 
