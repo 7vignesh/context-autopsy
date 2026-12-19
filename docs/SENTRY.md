@@ -237,3 +237,12 @@ and verification span hierarchy described for P5 and P4 above. No prompts, memor
 arguments, paths, revision IDs or credentials were expected in the trace; the confirmed counts are
 the maintainer's manual observation, not an automated assertion against the real Sentry endpoint.
 The experiment's result remains partial and insufficient evidence.
+
+### Live write-scope confirmation trace (confirmed by the maintainer)
+
+The single live write-scope confirmation run (see [LIVE-VALIDATION.md](LIVE-VALIDATION.md)) flushed
+trace `d186a55fd5b24e0095a9225887750cdb`. The maintainer manually confirmed ingestion in Sentry:
+34.24 s root duration, 16 spans, 2 logs, 4 metrics and 2 issues. The waterfall shows the model/tool
+span hierarchy, including one 29.75 s model call. The two rejected `src/index.ts` writes are
+confirmed from local execution history, because paths and tool arguments are not sent to Sentry.
+The run was incomplete and its verdict remains INCONCLUSIVE.
