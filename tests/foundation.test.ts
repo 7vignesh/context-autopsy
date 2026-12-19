@@ -7,7 +7,15 @@ import { describe, expect, it } from "vitest";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (rel: string): string => readFileSync(join(root, rel), "utf8");
 
-const packages = ["agent", "context", "autopsy", "verifier", "telemetry", "storage"];
+const packages = [
+  "agent",
+  "context",
+  "autopsy",
+  "dashboard-schema",
+  "verifier",
+  "telemetry",
+  "storage",
+];
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" });
@@ -35,6 +43,9 @@ describe("workspace layout", () => {
       "docs/ARCHITECTURE.md",
       "docs/EVALUATION.md",
       "docs/SECURITY.md",
+      "docs/SECURITY-REVIEW.md",
+      "docs/DEPLOYMENT.md",
+      "docs/LIVE-VALIDATION.md",
       "docs/ROADMAP.md",
       "AGENTS.md",
       "README.md",
