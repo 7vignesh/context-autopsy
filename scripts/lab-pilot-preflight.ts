@@ -3,15 +3,38 @@ export const CONFIRM_FLAG = "--confirm-live";
 export interface PilotArgs {
   readonly scenario: string | undefined;
   readonly confirmLive: boolean;
+  /** An isolated database for this run. The default is the shared local database. */
+  readonly db: string | undefined;
+  /** Problems with the command line itself. Any problem stops the command. */
+  readonly problems: readonly string[];
 }
 
+/** Strict parsing: an unknown flag, a repeated flag or a missing value is an error, never a guess. */
 export function parsePilotArgs(argv: readonly string[]): PilotArgs {
-  const index = argv.indexOf("--scenario");
-  const value = index >= 0 ? argv[index + 1] : undefined;
-  return {
-    scenario: value !== undefined && !value.startsWith("--") ? value : undefined,
-    confirmLive: argv.includes(CONFIRM_FLAG),
-  };
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  let scenario: string | undefined;
+  let db: string | undefined;
+  let confirmLive = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (arg === CONFIRM_FLAG) {
+      if (seen.has(arg)) problems.push(`${arg} may be given only once`);
+      seen.add(arg);
+      confirmLive = true;
+    } else if (arg === "--scenario" || arg === "--db") {
+      if (seen.has(arg)) problems.push(`${arg} may be given only once`);
+      seen.add(arg);
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) problems.push(`${arg} needs a value`);
+      else {
+        i += 1;
+        if (arg === "--scenario") scenario = value;
+        else db = value;
+      }
+    } else problems.push(`unknown option "${arg.slice(0, 40)}"`);
+  }
+  return { scenario, confirmLive, db, problems };
 }
 
 export interface PilotChecks {
@@ -28,7 +51,7 @@ export interface PilotChecks {
  * only case in which it proceeds. There is no fallback to another provider or model.
  */
 export function pilotPreflightIssues(checks: PilotChecks): string[] {
-  const issues: string[] = [];
+  const issues: string[] = [...checks.args.problems];
   if (checks.args.scenario === undefined)
     issues.push("--scenario <id> is required: the pilot runs exactly one scenario");
   else if (!checks.scenarioIds.includes(checks.args.scenario))
