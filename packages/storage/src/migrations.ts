@@ -462,6 +462,13 @@ CREATE TRIGGER guard_recommendations_no_delete BEFORE DELETE ON guard_recommenda
 BEGIN SELECT RAISE(ABORT, 'guard recommendations are never deleted'); END;
 `,
   },
+  {
+    version: 7,
+    name: "lab-execution-write-scope",
+    sql: `
+ALTER TABLE lab_executions ADD COLUMN write_scope_json TEXT;
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

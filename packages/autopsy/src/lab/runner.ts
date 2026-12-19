@@ -222,6 +222,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
           },
           selection: scenario.selection,
           budgets,
+          writeScope: options.writeScope,
         },
         {
           verifierVersion: finalVerdict.verifierVersion,

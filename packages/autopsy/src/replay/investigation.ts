@@ -11,7 +11,7 @@ import type {
 import type { LoadedScenario } from "../lab/load.js";
 import type { ConditionSpec, InvestigationPlan, PlannedRun } from "./plan.js";
 import { runReplay } from "./replay-run.js";
-import { ReplayError, compareWithSource, sameBudgets } from "./source.js";
+import { ReplayError, compareWithSource, sameBudgets, scopedReplayReason } from "./source.js";
 import type { Comparability, HistoricalSource, ReplayTarget } from "./source.js";
 import { compareConditions, summarizeCondition } from "./stats.js";
 import type { Comparison, ConditionStats, RunOutcomeClass, RunVerdict } from "./stats.js";
@@ -418,6 +418,8 @@ export async function executeInvestigation(
   traceId?: string,
 ): Promise<InvestigationResult> {
   const { plan, source, target } = options;
+  if (source.writeScope !== undefined)
+    throw new ReplayError("incompatible", scopedReplayReason(source.writeScope));
   if (plan.perRunRequestCap !== target.budgets.maxModelCalls)
     throw new ReplayError(
       "invalid_input",

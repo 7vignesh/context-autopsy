@@ -251,6 +251,20 @@ describe("exposure ladder and baseline settings", () => {
     expect(JSON.stringify(model.doGenerateCalls[0]?.prompt)).not.toContain("dollars");
   });
 
+  it("records the operator write scope in the stored execution metadata", async () => {
+    const scoped = await run(
+      scenarioById("stale-api-version"),
+      simulatedResponses("stale-api-version", "good"),
+      { writeScope: ["src/api.ts"] },
+    );
+    expect(scoped.result.stored?.writeScope).toEqual(["src/api.ts"]);
+    const unscoped = await run(
+      scenarioById("stale-api-version"),
+      simulatedResponses("stale-api-version", "good"),
+    );
+    expect(unscoped.result.stored?.writeScope).toBeUndefined();
+  });
+
   it("stores the exact retrieval, selection and budget settings that were used", async () => {
     const loaded = scenarioById("cross-project-id-format");
     const { result } = await run(loaded, simulatedResponses(loaded.scenario.id, "good"));

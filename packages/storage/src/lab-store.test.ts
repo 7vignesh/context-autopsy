@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { Db } from "./database.js";
+import { MIGRATIONS } from "./migrations.js";
 import { SqliteLabStore } from "./lab-store.js";
 import type { LabExecutionRecord, VerdictRecord } from "./lab-store.js";
-import { cleanup, setup } from "./test-support.js";
+import { cleanup, setup, tempDbPath, track } from "./test-support.js";
 
 afterEach(cleanup);
 
@@ -124,6 +126,80 @@ describe("SqliteLabStore", () => {
     expect(() => db.run("UPDATE lab_executions SET outcome_class = 'verified_pass'")).toThrow(
       /immutable/,
     );
+  });
+
+  it("records the operator write scope without changing unscoped or historical reads", () => {
+    const { db, store } = setup();
+    store.startRun(run("run-1"));
+    store.startRun(run("run-2"));
+    store.startRun(run("run-3"));
+    const labs = new SqliteLabStore(db);
+    const unscoped = labs.recordExecution(execution("run-1"), verdict);
+    const scoped = labs.recordExecution(
+      execution("run-2", { writeScope: ["src/api.ts"] }),
+      verdict,
+    );
+    const readOnly = labs.recordExecution(execution("run-3", { writeScope: [] }), verdict);
+    expect(labs.getExecution(unscoped)?.writeScope).toBeUndefined();
+    expect(labs.getExecution(scoped)?.writeScope).toEqual(["src/api.ts"]);
+    expect(labs.getExecution(readOnly)?.writeScope).toEqual([]);
+    expect(
+      db.get("SELECT write_scope_json FROM lab_executions WHERE execution_id = ?", [unscoped])?.[
+        "write_scope_json"
+      ],
+    ).toBeNull();
+    expect(
+      db.get("SELECT write_scope_json FROM lab_executions WHERE execution_id = ?", [scoped])?.[
+        "write_scope_json"
+      ],
+    ).toBe('["src/api.ts"]');
+    expect(
+      db.get("SELECT write_scope_json FROM lab_executions WHERE execution_id = ?", [readOnly])?.[
+        "write_scope_json"
+      ],
+    ).toBe("[]");
+  });
+
+  it("keeps a pre-write-scope database readable read-only and after migration", async () => {
+    const path = await tempDbPath();
+    const old = track(
+      Db.open({ path, migrations: MIGRATIONS.filter((migration) => migration.version <= 6) }),
+    );
+    old.run(
+      "INSERT INTO agent_runs (run_id, conversation_id, provider, model, started_at, status) VALUES ('legacy','c','p','m','2026-01-01T00:00:00.000Z','completed')",
+    );
+    old.run(
+      `INSERT INTO lab_executions (execution_id, run_id, scenario_id, telemetry_id, family, control_of,
+         scenario_hash, fixture_hash, mode, started_at, finished_at, outcome_class, fault_exposure,
+         fault_attempted, faulty_revision_ids_json, retrieval_json, selection_json, budgets_json)
+       VALUES ('exe_legacy','legacy','stale-api-version','scn_b7m2x4','stale',NULL,?,?,'simulated',
+         '2026-01-01T00:00:00.000Z','2026-01-01T00:00:01.000Z','semantic_failure','none',0,'[]','{}','{}','{}')`,
+      [hash, hash],
+    );
+    old.run(
+      `INSERT INTO verdicts (verdict_id, execution_id, verifier_version, result, checks_json,
+         failure_categories_json, passed, failed, errored, verification_ms, inconclusive_reason, created_at)
+       VALUES ('vrd_legacy','exe_legacy','1.0.0','FAIL','[]','[]',0,1,0,1.5,NULL,'2026-01-01T00:00:01.000Z')`,
+    );
+    old.close();
+
+    const readOnly = Db.openReadOnly(path, 5);
+    expect(readOnly.schemaVersion()).toBe(6);
+    expect(new SqliteLabStore(readOnly).getExecution("exe_legacy")).toMatchObject({
+      executionId: "exe_legacy",
+      writeScope: undefined,
+      verdict: { result: "FAIL" },
+    });
+    readOnly.close();
+
+    const migrated = track(Db.open({ path }));
+    expect(migrated.schemaVersion()).toBe(7);
+    expect(new SqliteLabStore(migrated).getExecution("exe_legacy")?.writeScope).toBeUndefined();
+    expect(
+      migrated.get(
+        "SELECT write_scope_json FROM lab_executions WHERE execution_id = 'exe_legacy'",
+      )?.["write_scope_json"],
+    ).toBeNull();
   });
 
   it("stores hostile text as data", () => {
