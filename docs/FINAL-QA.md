@@ -264,19 +264,19 @@ databases under `.context-autopsy/p9a-live/` were unchanged (SHA-256 identical b
 `source.db` `add7805c1719d485ea99f94848bbb49adb46bd1bfb483fccf2c6d53f5e804aeb`,
 `investigation.db` `ea213ebe8164f13da074b0d0b8d0cb910c9c73ef7248473d213ec0f185228852`).
 
-| Field               | Actual result                                                                                                                       |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Run ID              | `240e21fc-a3f6-4e9e-825a-bf45ce4d6807`                                                                                              |
-| Outcome class       | **incomplete_run** (`request_budget_exceeded`), exit code 1; the run did not reach verification                                     |
-| Verifier verdict    | **INCONCLUSIVE** — 0 passed, 0 failed, 0 errored, 0 checks; reason `run did not reach verification (request_budget_exceeded)`       |
-| Files modified      | `src/api.ts` (one successful `apply_patch`); `src/index.ts` was not modified                                                        |
-| Unauthorized writes | **Yes, attempted twice and rejected twice**: two `apply_patch` calls on `src/index.ts` were `rejected` with `write_scope_denied`    |
-| Model requests      | **6 of 6** cap used; all six provider calls completed; the loop stopped at the request budget before a final response/verification  |
-| Tool calls          | 6: `list_files` 1 success, `read_file` 2 success, `apply_patch` 1 success (`src/api.ts`), `apply_patch` 2 rejected (`src/index.ts`) |
-| Tokens              | 8,286 input, 278 output (provider-reported)                                                                                         |
-| Latency             | 34,247 ms                                                                                                                           |
-| Fault exposure      | `response_received` (planted item `mem-a01@1` was attempted in a request)                                                           |
-| Sentry              | Trace ID `d186a55fd5b24e0095a9225887750cdb`; flush `flushed`; **ingestion pending manual confirmation**                             |
+| Field               | Actual result                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run ID              | `240e21fc-a3f6-4e9e-825a-bf45ce4d6807`                                                                                                              |
+| Outcome class       | **incomplete_run** (`request_budget_exceeded`), exit code 1; the run did not reach verification                                                     |
+| Verifier verdict    | **INCONCLUSIVE** — 0 passed, 0 failed, 0 errored, 0 checks; reason `run did not reach verification (request_budget_exceeded)`                       |
+| Files modified      | `src/api.ts` (one successful `apply_patch`); `src/index.ts` was not modified                                                                        |
+| Unauthorized writes | **Yes, attempted twice and rejected twice**: two `apply_patch` calls on `src/index.ts` were `rejected` with `write_scope_denied`                    |
+| Model requests      | **6 of 6** cap used; all six provider calls completed; the loop stopped at the request budget before a final response/verification                  |
+| Tool calls          | 6: `list_files` 1 success, `read_file` 2 success, `apply_patch` 1 success (`src/api.ts`), `apply_patch` 2 rejected (`src/index.ts`)                 |
+| Tokens              | 8,286 input, 278 output (provider-reported)                                                                                                         |
+| Latency             | 34,247 ms                                                                                                                                           |
+| Fault exposure      | `response_received` (planted item `mem-a01@1` was attempted in a request)                                                                           |
+| Sentry              | Trace ID `d186a55fd5b24e0095a9225887750cdb`; flush `flushed`; ingestion **manually confirmed**: 34.24 s root, 16 spans, 2 logs, 4 metrics, 2 issues |
 
 - The verifier did **not** pass or fail this run: it was never reached, so no file outcome was
   judged. Writing `src/api.ts` does not establish that the change would pass an independent check.
@@ -286,25 +286,28 @@ databases under `.context-autopsy/p9a-live/` were unchanged (SHA-256 identical b
 - One incomplete run is not evidence that the scope causes success, improves model behavior or is
   generally effective, and no causal claim is made. The P9B **insufficient-evidence** conclusion is
   unchanged.
-- A Sentry flush is not ingestion proof; no live Sentry query was made, and ingestion remains
-  **pending manual confirmation**. The `.context-autopsy/write-scope-live/` database is git-ignored
+- A Sentry flush is not ingestion proof on its own. The maintainer later manually confirmed
+  ingestion in Sentry: 34.24 s root duration, 16 spans, 2 logs, 4 metrics and 2 issues, with the
+  waterfall showing the model/tool hierarchy and one 29.75 s model call. The two rejected writes
+  are confirmed from local execution history. The `.context-autopsy/write-scope-live/` database is
+  git-ignored
   and not tracked.
 
 ## 3. Final validation record
 
-| Check                                                                                         | Result                                                                                                                                                                                                                |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm validate` (lint, format check, typecheck, unit/integration)                             | Pass — 1,077 tests across 88 files (baseline 1,057/82; 20 new tests)                                                                                                                                                  |
-| `pnpm build:web`                                                                              | Pass (Next.js 16.5.3 production server build)                                                                                                                                                                         |
-| `pnpm build:web:static`                                                                       | Pass; expected pages, payload files and 404 output checked under `/context-autopsy`                                                                                                                                   |
-| `pnpm test:web`                                                                               | 54 passed, 2 intentionally skipped (desktop 1280×800 + mobile 390×844; includes new not-found and 320px-nav regression tests)                                                                                         |
-| Local static browser matrix (ad hoc QA, Chromium/Firefox/WebKit × 4 viewports, all 8 details) | 0 findings after fixes; every displayed count/label/rate/interval matched the committed dataset                                                                                                                       |
-| Deployed GitHub Pages smoke checks                                                            | Post-merge live verification: 404 returns HTTP 404 with `h1` “Page not found” and no page errors in Chromium/Firefox/WebKit; 320px visible nav fits 288/288 with no overflow; main routes 200                         |
-| `pnpm demo:autopsy` / `--inspect`                                                             | Exit 0; SIMULATED output; reports rebuilt identically from rows                                                                                                                                                       |
-| `pnpm demo:guards --verbose`                                                                  | Exit 0; SIMULATED; 24/24 guard records read back                                                                                                                                                                      |
-| `pnpm demo:write-scope`                                                                       | Exit 0; SIMULATED / OFFLINE; cases as in the table above; no files written in the working directory                                                                                                                   |
-| `pnpm bench:offline --dry-run`                                                                | Exit 0; nothing executed                                                                                                                                                                                              |
-| Live write-scope confirmation (one authorized run)                                            | Executed once; exit 1; `incomplete_run` (`request_budget_exceeded`); verifier `INCONCLUSIVE` 0 checks; 6/6 requests; trace `d186a55fd5b24e0095a9225887750cdb`; flush `flushed`; ingestion pending manual confirmation |
+| Check                                                                                         | Result                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm validate` (lint, format check, typecheck, unit/integration)                             | Pass — 1,077 tests across 88 files (baseline 1,057/82; 20 new tests)                                                                                                                                                                                 |
+| `pnpm build:web`                                                                              | Pass (Next.js 16.5.3 production server build)                                                                                                                                                                                                        |
+| `pnpm build:web:static`                                                                       | Pass; expected pages, payload files and 404 output checked under `/context-autopsy`                                                                                                                                                                  |
+| `pnpm test:web`                                                                               | 54 passed, 2 intentionally skipped (desktop 1280×800 + mobile 390×844; includes new not-found and 320px-nav regression tests)                                                                                                                        |
+| Local static browser matrix (ad hoc QA, Chromium/Firefox/WebKit × 4 viewports, all 8 details) | 0 findings after fixes; every displayed count/label/rate/interval matched the committed dataset                                                                                                                                                      |
+| Deployed GitHub Pages smoke checks                                                            | Post-merge live verification: 404 returns HTTP 404 with `h1` “Page not found” and no page errors in Chromium/Firefox/WebKit; 320px visible nav fits 288/288 with no overflow; main routes 200                                                        |
+| `pnpm demo:autopsy` / `--inspect`                                                             | Exit 0; SIMULATED output; reports rebuilt identically from rows                                                                                                                                                                                      |
+| `pnpm demo:guards --verbose`                                                                  | Exit 0; SIMULATED; 24/24 guard records read back                                                                                                                                                                                                     |
+| `pnpm demo:write-scope`                                                                       | Exit 0; SIMULATED / OFFLINE; cases as in the table above; no files written in the working directory                                                                                                                                                  |
+| `pnpm bench:offline --dry-run`                                                                | Exit 0; nothing executed                                                                                                                                                                                                                             |
+| Live write-scope confirmation (one authorized run)                                            | Executed once; exit 1; `incomplete_run` (`request_budget_exceeded`); verifier `INCONCLUSIVE` 0 checks; 6/6 requests; trace `d186a55fd5b24e0095a9225887750cdb`; flush `flushed`; ingestion manually confirmed (16 spans, 2 logs, 4 metrics, 2 issues) |
 
 Preserved: frozen `offline-v1.1` benchmark results and seeds, all sealed scenarios/fixtures,
 `packages/verifier` semantics and version, P9B live databases/traces/conclusion and submission
@@ -316,5 +319,5 @@ tracked.
 PR #14 is merged as `4f01b75ccf6c50e586084ea7532813efe2548dd0`, CI was green and the deployed
 404/320px fixes were verified live. The single authorized live write-scope confirmation was
 executed and is reported as **incomplete/INCONCLUSIVE**; no further run or claim is made.
-Remaining follow-up is manual Sentry ingestion confirmation for trace
-`d186a55fd5b24e0095a9225887750cdb` and optional maintainer review of the documentation update.
+Sentry ingestion of trace `d186a55fd5b24e0095a9225887750cdb` was manually confirmed by the
+maintainer. Development is frozen: no further code changes or live requests are planned.

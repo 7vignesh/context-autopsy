@@ -16,7 +16,8 @@ A separate, later single authorized live write-scope confirmation was executed o
 database). It ended **INCOMPLETE** (`request_budget_exceeded`) with an **INCONCLUSIVE** verdict and
 no checks run; two attempted edits to `src/index.ts` were rejected as `write_scope_denied`, and only
 `src/api.ts` was written. Its trace ID is `d186a55fd5b24e0095a9225887750cdb`; telemetry flush was
-`flushed`, and **Sentry ingestion is pending manual confirmation**. See
+`flushed`, and the maintainer **manually confirmed Sentry ingestion** (16 spans, 2 logs, 4 metrics,
+2 issues; 34.24 s root duration). See
 [Live write-scope confirmation](#live-write-scope-confirmation-2026-12-19-after-pr-14) below. The
 P9B record and conclusion are unchanged.
 
@@ -205,7 +206,7 @@ pnpm lab:pilot --scenario stale-api-version --confirm-live --db .context-autopsy
 | Tokens             | 8,286 input, 278 output (provider-reported)                                                                                                |
 | Latency            | 34,247 ms                                                                                                                                  |
 | Fault exposure     | `response_received` (planted item `mem-a01@1` was attempted in a request)                                                                  |
-| Telemetry          | Flush `flushed`; trace `d186a55fd5b24e0095a9225887750cdb`; **Sentry ingestion pending manual confirmation**                                |
+| Telemetry          | Flush `flushed`; trace `d186a55fd5b24e0095a9225887750cdb`; Sentry ingestion **manually confirmed** (see below)                             |
 
 Tool history as recorded in the isolated database:
 
@@ -217,6 +218,22 @@ Tool history as recorded in the isolated database:
 | 4   | `read_file`   | `src/index.ts` | success      | —                    | —                      |
 | 5   | `apply_patch` | `src/index.ts` | **rejected** | `write_scope_denied` | 1 edit, not a new file |
 | 6   | `apply_patch` | `src/index.ts` | **rejected** | `write_scope_denied` | 1 edit, not a new file |
+
+Sentry ingestion, manually confirmed by the maintainer after the run:
+
+| Field         | Confirmed in Sentry                                                 |
+| ------------- | ------------------------------------------------------------------- |
+| Trace ID      | `d186a55fd5b24e0095a9225887750cdb`                                  |
+| Root duration | 34.24 s                                                             |
+| Spans         | 16                                                                  |
+| Logs          | 2                                                                   |
+| Metrics       | 4                                                                   |
+| Issues        | 2                                                                   |
+| Waterfall     | Model/tool span hierarchy visible, including one 29.75 s model call |
+
+The two rejected unauthorized writes are confirmed from the local execution history above, not
+from Sentry: tool arguments and paths are never sent to Sentry. The verdict remains
+**INCONCLUSIVE**.
 
 ### What this live run does and does not show
 
@@ -232,17 +249,17 @@ Tool history as recorded in the isolated database:
 - The run does not show that the scope causes success, improves model behavior, or is generally
   effective. It is not a failure rate, an accuracy measurement, evidence of guard effectiveness or
   proof of causation, and it does not change the P9B **insufficient-evidence** conclusion.
-- Sentry flush `flushed` does not prove ingestion. Ingestion of trace
-  `d186a55fd5b24e0095a9225887750cdb` remains **pending manual confirmation**; no live Sentry query
-  was made for this report.
+- Sentry flush `flushed` does not prove ingestion on its own. The maintainer later manually
+  confirmed ingestion of trace `d186a55fd5b24e0095a9225887750cdb` in Sentry (see the table below).
+  These counts are a manual observation, not an automated assertion against the Sentry endpoint.
 - The sealed scenario, verifier, budgets, benchmark seeds/results and P9B experiment database and
   conclusion were not changed.
 
 ## Existing live evidence
 
 - Live write-scope confirmation (2026-12-19, after PR #14): one incomplete run above, verifier
-  `INCONCLUSIVE` (0 checks), two `write_scope_denied` rejections; Sentry ingestion pending manual
-  confirmation.
+  `INCONCLUSIVE` (0 checks), two `write_scope_denied` rejections; Sentry ingestion manually
+  confirmed (16 spans, 2 logs, 4 metrics, 2 issues; 34.24 s root duration).
 - P9B: the partial live counterfactual investigation above (2026-12-19).
 - P1: one successful Gemini agent/tool smoke test (`pnpm smoke:agent`), with ingestion confirmed in
   Sentry. See [SENTRY.md](SENTRY.md).
