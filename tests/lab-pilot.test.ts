@@ -12,7 +12,13 @@ import {
 import type { PilotChecks } from "../scripts/lab-pilot-preflight.js";
 
 const ok: PilotChecks = {
-  args: { scenario: "stale-api-version", confirmLive: true, db: undefined, problems: [] },
+  args: {
+    scenario: "stale-api-version",
+    confirmLive: true,
+    db: undefined,
+    writeScope: [],
+    problems: [],
+  },
   scenarioIds: ["stale-api-version", "stale-pricing-convention"],
   sentryEnabled: true,
   llmIssues: [],
@@ -27,17 +33,35 @@ describe("pilotPreflightIssues", () => {
   it.each([
     [
       "no scenario",
-      { args: { scenario: undefined, confirmLive: true, db: undefined, problems: [] } },
+      {
+        args: {
+          scenario: undefined,
+          confirmLive: true,
+          db: undefined,
+          writeScope: [],
+          problems: [],
+        },
+      },
       "--scenario",
     ],
     [
       "an unknown scenario",
-      { args: { scenario: "nope", confirmLive: true, db: undefined, problems: [] } },
+      {
+        args: { scenario: "nope", confirmLive: true, db: undefined, writeScope: [], problems: [] },
+      },
       "unknown scenario",
     ],
     [
       "no live confirmation",
-      { args: { scenario: "stale-api-version", confirmLive: false, db: undefined, problems: [] } },
+      {
+        args: {
+          scenario: "stale-api-version",
+          confirmLive: false,
+          db: undefined,
+          writeScope: [],
+          problems: [],
+        },
+      },
       CONFIRM_FLAG,
     ],
     ["no Sentry DSN", { sentryEnabled: false }, "SENTRY_DSN"],
@@ -56,7 +80,13 @@ describe("pilotPreflightIssues", () => {
   it("reports every missing item together", () => {
     const issues = pilotPreflightIssues({
       ...ok,
-      args: { scenario: undefined, confirmLive: false, db: undefined, problems: [] },
+      args: {
+        scenario: undefined,
+        confirmLive: false,
+        db: undefined,
+        writeScope: [],
+        problems: [],
+      },
       sentryEnabled: false,
       llmIssues: ["key missing"],
     });
@@ -68,6 +98,7 @@ describe("pilotPreflightIssues", () => {
       scenario: "a",
       confirmLive: true,
       db: undefined,
+      writeScope: [],
       problems: [],
     });
     expect(parsePilotArgs(["--scenario", "--confirm-live"])).toMatchObject({
@@ -78,14 +109,36 @@ describe("pilotPreflightIssues", () => {
       scenario: undefined,
       confirmLive: false,
       db: undefined,
+      writeScope: [],
       problems: [],
     });
     expect(parsePilotArgs(["--scenario", "a", CONFIRM_FLAG, "--db", "isolated.db"])).toEqual({
       scenario: "a",
       confirmLive: true,
       db: "isolated.db",
+      writeScope: [],
       problems: [],
     });
+    expect(
+      parsePilotArgs([
+        "--scenario",
+        "a",
+        CONFIRM_FLAG,
+        "--write-scope",
+        "src/api.ts",
+        "--write-scope",
+        "src/other.ts",
+      ]),
+    ).toEqual({
+      scenario: "a",
+      confirmLive: true,
+      db: undefined,
+      writeScope: ["src/api.ts", "src/other.ts"],
+      problems: [],
+    });
+    expect(parsePilotArgs(["--write-scope", "--confirm-live"]).problems).toContain(
+      "--write-scope needs a value",
+    );
   });
 
   it("refuses an unknown or incomplete option instead of guessing", () => {

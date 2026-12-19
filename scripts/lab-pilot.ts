@@ -1,7 +1,7 @@
 /**
  * Live pilot: runs exactly ONE synthetic scenario against the configured Gemini model.
  *
- *   pnpm lab:pilot --scenario <id> --confirm-live [--db <file>]
+ *   pnpm lab:pilot --scenario <id> --confirm-live [--db <file>] [--write-scope <path>]...
  *
  * Limits: at most 6 model requests, no retries (quota errors are never retried), no provider or
  * model fallback, no other scenario. A single run is one sample from a stochastic model. It is not
@@ -80,6 +80,26 @@ if (
   fail("configuration is incomplete; no model request was made", issues);
 }
 
+if (args.writeScope.length > 0) {
+  const scopeProblems: string[] = [];
+  for (const candidate of args.writeScope) {
+    try {
+      if (agent.validateRelativePath(candidate).length === 0)
+        scopeProblems.push(
+          `--write-scope ${candidate.slice(0, 60)} must name a file, not the project root`,
+        );
+    } catch {
+      scopeProblems.push(
+        `--write-scope ${candidate.slice(0, 60)} is not a valid relative file path`,
+      );
+    }
+  }
+  if (scopeProblems.length > 0) {
+    await telemetry?.shutdown(1000);
+    fail("invalid write scope; no model request was made", scopeProblems);
+  }
+}
+
 const loaded = autopsy.loadScenarioFile(resolve(scenarioDir, `${args.scenario}.json`), root);
 const dbPath = args.db === undefined ? defaultDatabasePath(root) : resolve(args.db);
 const resultsDb = storage.Db.open({ path: dbPath });
@@ -87,6 +107,9 @@ const maxCalls = Math.min(loaded.scenario.budgets.maxModelCalls, autopsy.MAX_SCE
 
 console.log("LIVE PILOT: one scenario, one real model, up to " + maxCalls + " model requests.");
 console.log(`Database: ${args.db === undefined ? "default local database" : args.db}`);
+console.log(
+  `Write scope: ${args.writeScope.length === 0 ? "default (workspace files are writable)" : `${args.writeScope.join(", ")} (operator-defined)`}`,
+);
 console.log(
   `Scenario: ${loaded.scenario.id} (${loaded.scenario.family}). Model: ${config.provider} / ${config.model}`,
 );
@@ -100,6 +123,7 @@ const result = await autopsy.runScenario({
   telemetry,
   resultsDb,
   budgetCaps: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs },
+  ...(args.writeScope.length > 0 ? { writeScope: args.writeScope } : {}),
 });
 const flush = await telemetry.flush();
 
