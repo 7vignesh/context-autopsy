@@ -180,6 +180,51 @@ function suppliesProperty(
   });
 }
 
+function isIdentifierNamed(node: ts.Expression, name: string): boolean {
+  const value = unwrap(node);
+  return ts.isIdentifier(value) && value.text === name;
+}
+
+function isNullOrUndefined(node: ts.Expression | undefined): boolean {
+  if (node === undefined) return false;
+  if (ts.isParenthesizedExpression(node)) return isNullOrUndefined(node.expression);
+  if (ts.isIdentifier(node)) return node.text === "undefined";
+  return node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.UndefinedKeyword;
+}
+
+/** True when a condition expression tests `name` for null, undefined or falsiness. */
+function testsNullish(expression: ts.Expression, name: string): boolean {
+  const node = unwrap(expression);
+  if (ts.isBinaryExpression(node)) {
+    const kind = node.operatorToken.kind;
+    if (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return testsNullish(node.left, name) || testsNullish(node.right, name);
+    if (
+      kind === ts.SyntaxKind.EqualsEqualsToken ||
+      kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    ) {
+      return (
+        (isIdentifierNamed(node.left, name) && isNullOrUndefined(node.right)) ||
+        (isIdentifierNamed(node.right, name) && isNullOrUndefined(node.left))
+      );
+    }
+    return false;
+  }
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+    return isIdentifierNamed(node.operand, name);
+  return false;
+}
+
+function containsReturn(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isReturnStatement(node)) return true;
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (containsReturn(child)) found = true;
+  });
+  return found;
+}
+
 export function applyBodyRule(
   rule: BodyRule,
   body: ts.Node | undefined,
@@ -198,6 +243,7 @@ export function applyBodyRule(
   const calls: ts.CallExpression[] = [];
   const news: ts.NewExpression[] = [];
   const returns: ts.ReturnStatement[] = [];
+  const conditionals: ts.IfStatement[] = [];
   const identifiers: ts.Identifier[] = [];
   const binaries: ts.BinaryExpression[] = [];
   const literals: { node: ts.Node; text: string }[] = [];
@@ -205,6 +251,7 @@ export function applyBodyRule(
     if (ts.isCallExpression(node)) calls.push(node);
     else if (ts.isNewExpression(node)) news.push(node);
     else if (ts.isReturnStatement(node)) returns.push(node);
+    else if (ts.isIfStatement(node)) conditionals.push(node);
     else if (ts.isIdentifier(node)) identifiers.push(node);
     else if (ts.isBinaryExpression(node)) binaries.push(node);
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -350,6 +397,31 @@ export function applyBodyRule(
         evidence: bad.map(ev),
       };
     }
+    case "early_return_if_null": {
+      const guards = conditionals.filter(
+        (stmt) =>
+          testsNullish(stmt.expression, rule.identifier) && containsReturn(stmt.thenStatement),
+      );
+      const required = rule.before ?? [];
+      const matching = guards.filter((guard) =>
+        required.every((callee) =>
+          calls.some(
+            (call) => calleeName(call) === callee && call.getStart(source) >= guard.getEnd(),
+          ),
+        ),
+      );
+      return {
+        ok: matching.length > 0,
+        expected,
+        observed:
+          matching.length > 0
+            ? "guarded early return found"
+            : guards.length === 0
+              ? `no early return guarded by a null check of ${rule.identifier}`
+              : `a null check of ${rule.identifier} returns early, but not before ${required.join(", ")}`,
+        evidence: matching.map(ev),
+      };
+    }
     case "requires_operator": {
       const found = binaries.filter((b) =>
         (rule.operators as string[]).includes(b.operatorToken.getText(source)),
@@ -402,6 +474,8 @@ export function describeRule(rule: BodyRule): string {
       return `no ${rule.operators.join(" ")} arithmetic with ${rule.literal}`;
     case "no_return_null":
       return "never returns null, undefined or nothing";
+    case "early_return_if_null":
+      return `returns early when ${rule.identifier} is null${rule.before !== undefined ? ` before calling ${rule.before.join(", ")}` : ""}`;
     case "requires_operator":
       return `uses an operator from ${rule.operators.join(" ")}`;
     case "has_literal_matching":

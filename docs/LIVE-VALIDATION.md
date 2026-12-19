@@ -255,6 +255,14 @@ from Sentry: tool arguments and paths are never sent to Sentry. The verdict rema
 - The sealed scenario, verifier, budgets, benchmark seeds/results and P9B experiment database and
   conclusion were not changed.
 
+## P11 Fossel case study (predeclared in P11A, not executed)
+
+Preparation only: no live request, Sentry event or experiment run has been made for P11. The
+separate, predeclared protocol (selected public Fossel issue #184, frozen fixture and context
+conditions, three-condition 16-run schedule, combined 96-request ceiling, opt-in pacing at 8
+requests per minute and exact live command) is in [FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md).
+Live execution (P11B) awaits explicit approval. The P9B record below is unchanged.
+
 ## Existing live evidence
 
 - Live write-scope confirmation (2026-12-19, after PR #14): one incomplete run above, verifier

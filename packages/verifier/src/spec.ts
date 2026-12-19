@@ -77,6 +77,13 @@ export const bodyRuleSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("no_return_null"), category }),
   z.strictObject({
+    kind: z.literal("early_return_if_null"),
+    identifier,
+    /** Calls that must appear after the guarded early return, in source order. */
+    before: z.array(identifier).min(1).max(8).optional(),
+    category,
+  }),
+  z.strictObject({
     kind: z.literal("requires_operator"),
     operators: z.array(z.enum(["*", "/", "+", "-"])).min(1),
     category,

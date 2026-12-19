@@ -469,6 +469,18 @@ BEGIN SELECT RAISE(ABORT, 'guard recommendations are never deleted'); END;
 ALTER TABLE lab_executions ADD COLUMN write_scope_json TEXT;
 `,
   },
+  {
+    version: 8,
+    name: "request-pacing-measurements",
+    sql: `
+-- Deliberate pacing wait and provider call time, kept apart from wall latency. NULL on rows
+-- recorded before pacing existed or where pacing was not measured.
+ALTER TABLE lab_executions ADD COLUMN pacing_wait_ms INTEGER CHECK (pacing_wait_ms IS NULL OR pacing_wait_ms >= 0);
+ALTER TABLE lab_executions ADD COLUMN model_call_ms INTEGER CHECK (model_call_ms IS NULL OR model_call_ms >= 0);
+ALTER TABLE investigation_runs ADD COLUMN pacing_wait_ms INTEGER CHECK (pacing_wait_ms IS NULL OR pacing_wait_ms >= 0);
+ALTER TABLE investigation_runs ADD COLUMN model_call_ms INTEGER CHECK (model_call_ms IS NULL OR model_call_ms >= 0);
+`,
+  },
 ];
 
 export function checksum(migration: Migration): string {

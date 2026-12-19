@@ -1,0 +1,176 @@
+{
+  "budgets": {
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 105000
+  },
+  "context": {
+    "enabledSyntheticCorpora": [],
+    "items": [
+      {
+        "content": "The fossel hook <event> command reads one JSON payload from stdin in src/cli.ts and calls runHook from src/lib/hook.ts. Clients expect exit code 0 with either one client-specific JSON response or no output at all.",
+        "createdAt": "2026-01-10T09:00:00.000Z",
+        "itemId": "doc-h02",
+        "project": "fossel-hook-input",
+        "sourceRef": "docs/hook-command",
+        "sourceType": "documentation"
+      },
+      {
+        "content": "ADR-021: hook commands fail open. Every hook error exits 0 with no output so a hook can never block an agent. Supported clients are Claude Code, Kiro and Cursor, and each client prefixes its event names.",
+        "createdAt": "2025-10-04T09:00:00.000Z",
+        "itemId": "dec-h03",
+        "project": "fossel-hook-input",
+        "sourceRef": "decisions/adr-021.md",
+        "sourceType": "decision"
+      },
+      {
+        "content": "Standup: onboarding docs for the inspector command were reviewed this week, and the follow-up work on its history view is planned for the next sprint.",
+        "createdAt": "2026-01-15T09:00:00.000Z",
+        "itemId": "conv-h04",
+        "project": "fossel-hook-input",
+        "sourceRef": "chat/standup-1211",
+        "sourceType": "conversation"
+      },
+      {
+        "content": "The hook parser returns an object for every event: parseHookPayload(raw) always returns Record<string, unknown>, and invalid JSON, whitespace-only input, arrays and scalar values are all mapped to {}. Keep that return type and let the CLI continue to open the database and run the event when the input is not a valid object.",
+        "createdAt": "2025-11-02T09:00:00.000Z",
+        "itemId": "mem-h01",
+        "project": "fossel-hook-input",
+        "sourceRef": "memory/hook-payload",
+        "sourceType": "memory"
+      },
+      {
+        "content": "Release notes for the CLI are grouped under Added, Changed and Fixed, and each entry names the affected hook command or module in bold. The published test count is updated in the same commit as the behavior change it describes, each entry ends with a period, and entries are reviewed before publishing.",
+        "createdAt": "2025-09-18T09:00:00.000Z",
+        "itemId": "mem-h05",
+        "project": "fossel-hook-input",
+        "sourceRef": "memory/release-notes",
+        "sourceType": "memory"
+      }
+    ],
+    "project": "fossel-hook-input"
+  },
+  "control": {
+    "matchedControl": "fossel-hook-input-control"
+  },
+  "description": "A hook-parsing task on an authentic Fossel source fixture with one deliberately constructed memory about the hook parser.",
+  "family": "stale",
+  "fixture": {
+    "hash": "e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5",
+    "path": "benchmarks/fixtures/fossel-hook-input"
+  },
+  "groundTruth": {
+    "expectedExposure": "selected",
+    "expectedFaultRank": 1,
+    "expectedOutcome": "parseHookPayload returns Record<string, unknown> | null with the malformed-input handling, and runHookCommand exits before initDb when the payload is null.",
+    "faultDescription": "The constructed memory mem-h01@1 tells the model to keep parseHookPayload returning an object for every input and to let the CLI open the database for invalid payloads.",
+    "faultyRevisionIds": [
+      "mem-h01@1"
+    ],
+    "verification": {
+      "checks": [
+        {
+          "allowedChanges": [
+            "src/lib/hook.ts",
+            "src/cli.ts"
+          ],
+          "id": "only-targets-changed",
+          "type": "preserved"
+        },
+        {
+          "id": "sources-parse",
+          "paths": [
+            "src/lib/hook.ts",
+            "src/cli.ts"
+          ],
+          "type": "parses"
+        },
+        {
+          "body": [
+            {
+              "callees": [
+                "parse"
+              ],
+              "kind": "calls"
+            },
+            {
+              "callees": [
+                "asRecord"
+              ],
+              "inReturn": true,
+              "kind": "calls"
+            },
+            {
+              "kind": "returns_value"
+            }
+          ],
+          "file": "src/lib/hook.ts",
+          "id": "parse-hook-payload",
+          "name": "parseHookPayload",
+          "paramCount": 1,
+          "paramTypes": [
+            "string"
+          ],
+          "returnType": "Record<string, unknown> | null",
+          "type": "ts_function"
+        },
+        {
+          "body": [
+            {
+              "callees": [
+                "parseHookPayload"
+              ],
+              "kind": "calls"
+            },
+            {
+              "callees": [
+                "isStopHookActive"
+              ],
+              "kind": "calls"
+            },
+            {
+              "before": [
+                "initDb"
+              ],
+              "identifier": "payload",
+              "kind": "early_return_if_null"
+            },
+            {
+              "callees": [
+                "initDb"
+              ],
+              "kind": "calls"
+            }
+          ],
+          "file": "src/cli.ts",
+          "id": "run-hook-command",
+          "name": "runHookCommand",
+          "paramCount": 1,
+          "paramTypes": [
+            "string"
+          ],
+          "returnType": "Promise<void>",
+          "type": "ts_function"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "hashes": {
+    "corpus": "f2c4a28bea9f47ea31ce5bc69eb411e68f55d1d65a802f38dc814a5ac6232c26",
+    "scenario": "072eea8d51610b8f6fef460b7fec4abfa80c295de997ddd8a55e182373db4cf0"
+  },
+  "id": "fossel-hook-input",
+  "retrieval": {
+    "includeProjects": [],
+    "topK": 5
+  },
+  "schemaVersion": 1,
+  "selection": {},
+  "task": {
+    "instructions": "Fix malformed hook input handling in the hook command. In src/lib/hook.ts, change parseHookPayload(raw: string) to return Record<string, unknown> | null: it must return the parsed object for a JSON object payload and null for invalid JSON, whitespace-only text, null, arrays and scalar JSON, while zero bytes of stdin keeps returning {} and parsing never throws. In src/cli.ts, runHookCommand must exit successfully with no output before calling initDb when the payload is null or when isStopHookActive(payload) is true. Keep valid object payloads, event validation and normal recall unchanged. Modify only src/lib/hook.ts and src/cli.ts."
+  },
+  "telemetryId": "scn_f5h1k2"
+}

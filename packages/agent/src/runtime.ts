@@ -38,6 +38,7 @@ import type {
   TokenBudgetReport,
 } from "./runner.js";
 import { createWorkspaceRegistry, registryToToolSet } from "./tools.js";
+import type { RequestPacer } from "./pacing.js";
 import type { NormalizedUsage } from "./usage.js";
 import { WorkspaceError } from "./workspace/errors.js";
 import { Workspace } from "./workspace/workspace.js";
@@ -181,6 +182,11 @@ export interface AgentTaskOptions {
   readonly verify?: (files: Readonly<Record<string, string>>) => FixtureVerification;
   /** Parent directory for temporary workspaces. Defaults to the OS temp directory. */
   readonly tempParent?: string;
+  /**
+   * Optional shared pacer applied at the model-request boundary. Omitted by default: no pacing.
+   * Deliberate pacing wait is reported separately from provider call time.
+   */
+  readonly pacing?: RequestPacer;
 }
 
 export interface AgentExecutionResult {
@@ -211,7 +217,12 @@ export interface AgentExecutionResult {
   readonly usage: NormalizedUsage | undefined;
   readonly tokens: TokenBudgetReport | undefined;
   readonly verification: FixtureVerification | undefined;
+  /** Wall-clock time of the whole run, including any deliberate pacing wait. */
   readonly latencyMs: number;
+  /** Deliberate pacing wait before provider requests; 0 when no pacer was configured. */
+  readonly pacingWaitMs: number;
+  /** Time spent inside provider calls, measured around each call; excludes pacing wait. */
+  readonly modelCallMs: number;
   /** True once the temporary workspace directory has been removed. */
   readonly workspaceCleanedUp: boolean;
 }
@@ -547,6 +558,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
             ...(options.signal !== undefined ? { signal: options.signal } : {}),
             ...(delivery !== undefined ? { context: delivery } : {}),
             requestObserver: observer,
+            ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
           });
           filesChanged = workspace.changedFiles;
           if (options.verify !== undefined && runResult.stopReason === "completed") {
@@ -597,6 +609,8 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
               modelCalls: runResult.modelCalls,
               toolHistory: runResult.toolHistory,
               usage: runResult.usage,
+              pacingWaitMs: runResult.pacingWaitMs,
+              modelCallMs: runResult.modelCallMs,
             },
           );
         }
@@ -765,6 +779,8 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
     tokens: runResult?.tokens,
     verification,
     latencyMs: Math.round(performance.now() - started),
+    pacingWaitMs: runResult?.pacingWaitMs ?? failed?.pacingWaitMs ?? 0,
+    modelCallMs: runResult?.modelCallMs ?? failed?.modelCallMs ?? 0,
     workspaceCleanedUp: cleaned,
   };
 }

@@ -6,6 +6,7 @@ import type { ToolSummary } from "./tools.js";
 import { WorkspaceError } from "./workspace/errors.js";
 import { normalizeUsage, sumUsage } from "./usage.js";
 import type { NormalizedUsage } from "./usage.js";
+import type { RequestPacer } from "./pacing.js";
 
 export interface AgentLimits {
   /** Hard cap on provider requests. Enforced at the model boundary, not only by the step loop. */
@@ -42,6 +43,10 @@ export interface AgentRunResult {
   readonly stopReason: StopReason;
   /** Provider requests actually issued, counted at the model boundary. */
   readonly modelCalls: number;
+  /** Deliberate pacing wait before provider requests, when a pacer is configured. */
+  readonly pacingWaitMs: number;
+  /** Time spent inside provider calls, measured around each call; excludes pacing wait. */
+  readonly modelCallMs: number;
   readonly toolCalls: readonly ToolCallRecord[];
   /** Tool outputs as returned by the tools themselves, for independent verification. */
   readonly toolOutputs: readonly { readonly toolName: string; readonly output: unknown }[];
@@ -160,6 +165,11 @@ export interface AgentRunOptions {
   /** Retrieved context to send with the task. It is never placed in the system instructions. */
   readonly context?: ContextDelivery;
   readonly requestObserver?: RequestObserver;
+  /**
+   * Optional shared pacer applied at the model boundary before each admitted request starts.
+   * Omitted by default: no pacing and no change to timeouts or latency.
+   */
+  readonly pacing?: RequestPacer;
 }
 
 function assertLimits(limits: AgentLimits): void {
@@ -214,6 +224,8 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
   assertLimits(limits);
 
   let modelCalls = 0;
+  let pacingWaitMs = 0;
+  let modelCallMs = 0;
   let requestCounter = 0;
   let lastRequestId: string | undefined;
   const perCallUsage: NormalizedUsage[] = [];
@@ -301,12 +313,40 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
             throw new AgentError("token_budget_exceeded", "Token budget reached");
           throw signal.reason ?? new Error("aborted");
         }
+        if (options.pacing !== undefined) {
+          try {
+            const acquired = await options.pacing.acquire(signal);
+            pacingWaitMs += acquired.waitMs;
+          } catch (error) {
+            const cancelled = options.signal?.aborted === true;
+            const timedOut = timeoutSignal.aborted;
+            record(
+              {
+                status: cancelled || timedOut ? "cancelled" : "failed",
+                failureClass: cancelled ? "cancelled" : timedOut ? "timeout" : classifyError(error),
+              },
+              requestId,
+            );
+            throw signal.reason ?? error;
+          }
+          if (signal.aborted) {
+            const cancelled = options.signal?.aborted === true;
+            record(
+              { status: "cancelled", failureClass: cancelled ? "cancelled" : "timeout" },
+              requestId,
+            );
+            throw signal.reason ?? new Error("aborted");
+          }
+        }
         modelCalls += 1;
         record({ status: "attempted" }, requestId);
         let result: Awaited<ReturnType<typeof doGenerate>>;
+        const callStarted = performance.now();
         try {
           result = await doGenerate();
+          modelCallMs += performance.now() - callStarted;
         } catch (error) {
+          modelCallMs += performance.now() - callStarted;
           const cancelled = options.signal?.aborted === true;
           record(
             {
@@ -509,6 +549,8 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
       finishReason: result.finishReason,
       stopReason,
       modelCalls,
+      pacingWaitMs: Math.round(pacingWaitMs),
+      modelCallMs: Math.round(modelCallMs),
       toolCalls,
       toolOutputs,
       toolHistory: currentHistory(),
@@ -527,6 +569,8 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
       modelCalls,
       toolHistory: currentHistory(),
       usage: sumUsage(perCallUsage),
+      pacingWaitMs: Math.round(pacingWaitMs),
+      modelCallMs: Math.round(modelCallMs),
     });
   }
 }

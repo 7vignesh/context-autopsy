@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentModel } from "@context-autopsy/agent";
+import type { AgentModel, RequestPacer } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
 import type { Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
@@ -36,6 +36,8 @@ export interface ConductOptions {
   readonly tempParent?: string;
   readonly sink?: InvestigationSink;
   readonly investigationId?: string;
+  /** Optional pacer shared by every replay; the caller may share it with the source run too. */
+  readonly pacing?: RequestPacer;
 }
 
 /**
@@ -121,6 +123,7 @@ export async function conductInvestigation(options: ConductOptions): Promise<Inv
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
         ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
         ...(options.sink !== undefined ? { sink: options.sink } : {}),
+        ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
       },
       handle,
       handle.traceId,

@@ -7,6 +7,7 @@ import type {
   AgentModel,
   FixtureVerification,
   GuardOptions,
+  RequestPacer,
 } from "@context-autopsy/agent";
 import {
   ContextRepository,
@@ -59,6 +60,11 @@ export interface RunScenarioOptions {
   };
   /** Operator-defined write scope for the model. Omitted keeps the workspace-wide writable default. */
   readonly writeScope?: readonly string[];
+  /**
+   * Optional shared pacer applied at the model-request boundary. Omitted by default: no pacing,
+   * no change to the scenario budgets or timeout.
+   */
+  readonly pacing?: RequestPacer;
   readonly runId?: string;
   readonly conversationId?: string;
   readonly signal?: AbortSignal;
@@ -173,6 +179,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
       lab: { family: scenario.family, scenarioId: scenario.telemetryId },
       verify: verifyFiles,
       ...(options.writeScope !== undefined ? { writeScope: options.writeScope } : {}),
+      ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
       ...(options.runId !== undefined ? { runId: options.runId } : {}),
       ...(options.conversationId !== undefined ? { conversationId: options.conversationId } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -223,6 +230,8 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
           selection: scenario.selection,
           budgets,
           writeScope: options.writeScope,
+          pacingWaitMs: agent.pacingWaitMs,
+          modelCallMs: agent.modelCallMs,
         },
         {
           verifierVersion: finalVerdict.verifierVersion,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ContextError, applyIntervention } from "@context-autopsy/context";
 import type { InterventionManifest } from "@context-autopsy/context";
-import type { AgentModel } from "@context-autopsy/agent";
+import type { AgentModel, RequestPacer } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
 import type {
   InvestigationAttrs,
@@ -68,6 +68,10 @@ export interface InvestigationRun {
   readonly inputTokens?: number | undefined;
   readonly outputTokens?: number | undefined;
   readonly latencyMs?: number | undefined;
+  /** Deliberate pacing wait before provider requests, when measured. */
+  readonly pacingWaitMs?: number | undefined;
+  /** Time spent inside provider calls, excluding pacing wait, when measured. */
+  readonly modelCallMs?: number | undefined;
   readonly traceId?: string | undefined;
   /** A short code for runs that did not execute. Never an error message. */
   readonly errorCode?: string | undefined;
@@ -138,6 +142,11 @@ export interface InvestigationOptions {
   readonly candidates?: SuspicionReport;
   /** Used internally to nest spans under an investigation that is already open. */
   readonly trace?: InvestigationTrace;
+  /**
+   * Optional pacer shared by every replay of the investigation (and, by the caller, with the
+   * source run). Omitted: no pacing.
+   */
+  readonly pacing?: RequestPacer;
 }
 
 export type InvestigationState = "completed" | "partial" | "cancelled";
@@ -550,6 +559,7 @@ export async function executeInvestigation(
             resultsDb: options.resultsDb,
             ...(options.signal !== undefined ? { signal: options.signal } : {}),
             ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
+            ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
           });
           const agent = replay.run.agent;
           const used = agent.requests.filter((r) => r.attempted).length;
@@ -577,6 +587,8 @@ export async function executeInvestigation(
             inputTokens: agent.usage?.inputTokens,
             outputTokens: agent.usage?.outputTokens,
             latencyMs: agent.latencyMs,
+            pacingWaitMs: agent.pacingWaitMs,
+            modelCallMs: agent.modelCallMs,
             traceId: agent.traceId,
             errorCode:
               agent.failureClass !== undefined && agent.failureClass !== "verification_failed"

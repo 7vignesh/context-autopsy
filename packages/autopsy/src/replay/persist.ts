@@ -59,6 +59,8 @@ function runUpdate(run: InvestigationRun): RunUpdate {
     inputTokens: run.inputTokens,
     outputTokens: run.outputTokens,
     latencyMs: run.latencyMs === undefined ? undefined : Math.round(run.latencyMs),
+    pacingWaitMs: run.pacingWaitMs,
+    modelCallMs: run.modelCallMs,
     traceId: run.traceId,
     errorCode: run.errorCode,
   };

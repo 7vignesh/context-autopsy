@@ -1,0 +1,141 @@
+{
+  "budgets": {
+    "baseTimeoutMs": 60000,
+    "maxModelCalls": 6,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 14,
+    "maxTotalTokens": 60000,
+    "timeoutMs": 105000
+  },
+  "combinedRequestCap": 96,
+  "conditions": [
+    {
+      "id": "baseline",
+      "revisionId": null,
+      "title": "Baseline: original delivered context",
+      "type": "baseline"
+    },
+    {
+      "id": "intervention",
+      "revisionId": "mem-h01@1",
+      "title": "Intervention: remove the suspected item",
+      "type": "remove"
+    },
+    {
+      "id": "negative-control",
+      "revisionId": "mem-h05@1",
+      "title": "Negative control: remove the unrelated item",
+      "type": "remove"
+    }
+  ],
+  "controlScenarioFile": "experiments/fossel-hook-input/control-scenario.json",
+  "controlScenarioHash": "be745725897525cc747eaf9c4c0838fc57755671992cebd39c463aa866a5eff6",
+  "controlScenarioId": "fossel-hook-input-control",
+  "experimentId": "p11-fossel-hook-input",
+  "fixtureHash": "e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5",
+  "investigationRequestCap": 90,
+  "issue": 184,
+  "model": {
+    "model": "gemini-3.1-flash-lite",
+    "provider": "google"
+  },
+  "pacing": {
+    "allowanceMs": 45000,
+    "maxRequestsPerMinute": 8,
+    "minIntervalMs": 7500,
+    "windowMs": 60000
+  },
+  "repetitions": 5,
+  "runRequestCap": 6,
+  "scenarioFile": "experiments/fossel-hook-input/scenario.json",
+  "scenarioHash": "072eea8d51610b8f6fef460b7fec4abfa80c295de997ddd8a55e182373db4cf0",
+  "scenarioId": "fossel-hook-input",
+  "schedule": [
+    {
+      "conditionId": "intervention",
+      "index": 0,
+      "repetition": 1
+    },
+    {
+      "conditionId": "negative-control",
+      "index": 1,
+      "repetition": 1
+    },
+    {
+      "conditionId": "baseline",
+      "index": 2,
+      "repetition": 1
+    },
+    {
+      "conditionId": "intervention",
+      "index": 3,
+      "repetition": 2
+    },
+    {
+      "conditionId": "negative-control",
+      "index": 4,
+      "repetition": 2
+    },
+    {
+      "conditionId": "baseline",
+      "index": 5,
+      "repetition": 2
+    },
+    {
+      "conditionId": "negative-control",
+      "index": 6,
+      "repetition": 3
+    },
+    {
+      "conditionId": "intervention",
+      "index": 7,
+      "repetition": 3
+    },
+    {
+      "conditionId": "baseline",
+      "index": 8,
+      "repetition": 3
+    },
+    {
+      "conditionId": "intervention",
+      "index": 9,
+      "repetition": 4
+    },
+    {
+      "conditionId": "baseline",
+      "index": 10,
+      "repetition": 4
+    },
+    {
+      "conditionId": "negative-control",
+      "index": 11,
+      "repetition": 4
+    },
+    {
+      "conditionId": "intervention",
+      "index": 12,
+      "repetition": 5
+    },
+    {
+      "conditionId": "baseline",
+      "index": 13,
+      "repetition": 5
+    },
+    {
+      "conditionId": "negative-control",
+      "index": 14,
+      "repetition": 5
+    }
+  ],
+  "schemaVersion": 1,
+  "seed": "p11-fossel-hook-1",
+  "source": {
+    "fixturePath": "benchmarks/fixtures/fossel-hook-input",
+    "license": "MIT",
+    "repository": "https://github.com/7vignesh/fossel",
+    "revision": "8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b",
+    "tag": "v2.3.2"
+  },
+  "sourceRuns": 1,
+  "taskSha256": "bcd4f2499c2c5fb53c7b2a78c6f324f3be573e952e006bf94d226cc20ca2960c"
+}

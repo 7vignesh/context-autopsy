@@ -245,6 +245,42 @@ export function other(d: Date): string { return d.toISOString(); }
     expect(verify(uuidSpec, {}, { "a.ts": good }).result).toBe("PASS");
   });
 
+  it("checks a null-guarded early return and that it precedes required calls", () => {
+    const s: VerificationSpec = {
+      version: 1,
+      checks: [
+        {
+          id: "fn",
+          type: "ts_function",
+          file: "a.ts",
+          name: "guarded",
+          body: [
+            {
+              kind: "early_return_if_null",
+              identifier: "payload",
+              before: ["save"],
+            },
+          ],
+        },
+      ],
+    };
+    const file = (body: string) => ({
+      "a.ts": `export function guarded(payload: Record<string, unknown> | null): void {\n${body}\n}`,
+    });
+    for (const body of [
+      "if (!payload) return;\n save(payload);",
+      "if (payload === null || payload.flag === true) { return; }\n save(payload);",
+      "if (payload == null) return;\n save(payload);",
+    ])
+      expect(verify(s, {}, file(body)).result, body).toBe("PASS");
+    for (const body of [
+      "if (payload.flag === true) return;\n save(payload);",
+      "save(payload);\n if (!payload) return;",
+      "if (!payload) return;",
+    ])
+      expect(verify(s, {}, file(body)).result, body).toBe("FAIL");
+  });
+
   it("detects returns of null, undefined and bare returns", () => {
     const s: VerificationSpec = {
       version: 1,

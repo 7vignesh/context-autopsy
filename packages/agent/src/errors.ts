@@ -37,6 +37,10 @@ export class AgentError extends Error {
   /** Tool history recorded before the failure, when the failure happened inside a run. */
   readonly toolHistory: readonly ToolExecutionRecord[] | undefined;
   readonly usage: NormalizedUsage | undefined;
+  /** Deliberate pacing wait accumulated before the failure, when known. */
+  readonly pacingWaitMs: number | undefined;
+  /** Time spent inside provider calls before the failure, when known. */
+  readonly modelCallMs: number | undefined;
   constructor(
     readonly failureClass: FailureClass,
     message: string,
@@ -45,6 +49,8 @@ export class AgentError extends Error {
       modelCalls?: number;
       toolHistory?: readonly ToolExecutionRecord[];
       usage?: NormalizedUsage;
+      pacingWaitMs?: number;
+      modelCallMs?: number;
     },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
@@ -52,6 +58,8 @@ export class AgentError extends Error {
     this.modelCalls = options?.modelCalls;
     this.toolHistory = options?.toolHistory;
     this.usage = options?.usage;
+    this.pacingWaitMs = options?.pacingWaitMs;
+    this.modelCallMs = options?.modelCallMs;
   }
 }
 
