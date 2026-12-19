@@ -66,12 +66,6 @@ export interface PatchEdit {
   readonly newText: string;
 }
 
-export interface PatchChange {
-  readonly path: string;
-  readonly edits?: readonly PatchEdit[];
-  readonly newFileContent?: string;
-}
-
 export interface PatchResult {
   readonly path: string;
   readonly created: boolean;
@@ -536,181 +530,89 @@ export class Workspace {
    * Edits an existing file with exact-match replacements, or creates a new file.
    * Each `oldText` must occur exactly once. The change is all-or-nothing.
    */
-  async patch(
+  patch(
     path: string,
     change: { edits?: readonly PatchEdit[]; newFileContent?: string },
     signal?: AbortSignal,
   ): Promise<PatchResult> {
-    const item: PatchChange = {
-      path,
-      ...(change.edits !== undefined ? { edits: change.edits } : {}),
-      ...(change.newFileContent !== undefined ? { newFileContent: change.newFileContent } : {}),
-    };
-    const [result] = await this.patchMany([item], signal);
-    if (result === undefined)
-      throw new WorkspaceError("invalid_request", "A patch needs at least one file change");
-    return result;
-  }
-
-  /**
-   * Applies one or more file changes in order as a single exclusive operation. Every path, scope,
-   * match and size check is validated before any file is written, so an unauthorized or invalid
-   * entry leaves the workspace untouched. A failed write rolls back the earlier writes.
-   */
-  patchMany(changes: readonly PatchChange[], signal?: AbortSignal): Promise<PatchResult[]> {
     return this.exclusive(signal, async () => {
-      if (changes.length === 0)
-        throw new WorkspaceError("invalid_request", "A patch needs at least one file change");
-      if (this.writes + changes.length > this.limits.maxWrites) {
+      const segments = validateRelativePath(path);
+      if (segments.length === 0) throw new WorkspaceError("invalid_request", "Path is a directory");
+      const hasEdits = change.edits !== undefined;
+      const hasNew = change.newFileContent !== undefined;
+      if (hasEdits === hasNew) {
+        throw new WorkspaceError(
+          "invalid_request",
+          "Provide exactly one of edits or newFileContent",
+        );
+      }
+      const name = segments[segments.length - 1] ?? "";
+      if (!hasAllowedExtension(name))
+        throw new WorkspaceError("forbidden_type", "File type is not allowed");
+      const scopePath = segments.join("/");
+      if (this.writeScope !== undefined && !this.writeScope.has(scopePath)) {
+        throw new WorkspaceError(
+          "write_scope_denied",
+          "Writes are restricted to the operator-defined file scope",
+        );
+      }
+      if (this.writes >= this.limits.maxWrites) {
         throw new WorkspaceError("limit_exceeded", "Write limit reached for this run");
       }
 
-      // Pass 1: validate every path, shape and operator write scope before touching the filesystem.
-      const seen = new Set<string>();
-      const inputs: {
-        segments: readonly string[];
-        edits: readonly PatchEdit[] | undefined;
-        newFileContent: string | undefined;
-        hasNew: boolean;
-      }[] = [];
-      for (const change of changes) {
-        const segments = validateRelativePath(change.path);
-        if (segments.length === 0)
-          throw new WorkspaceError("invalid_request", "Path is a directory");
-        const hasEdits = change.edits !== undefined;
-        const hasNew = change.newFileContent !== undefined;
-        if (hasEdits === hasNew) {
-          throw new WorkspaceError(
-            "invalid_request",
-            "Provide exactly one of edits or newFileContent",
-          );
+      const { abs, stat } = await this.resolve(segments, { allowMissingLast: hasNew });
+      let content: string;
+      let replacements = 0;
+      let delta: number;
+
+      if (hasNew) {
+        if (stat !== undefined) throw new WorkspaceError("already_exists", "File already exists");
+        if (this.fileCount + 1 > this.limits.maxFiles)
+          throw new WorkspaceError("limit_exceeded", "Too many files");
+        content = change.newFileContent ?? "";
+        delta = Buffer.byteLength(content);
+      } else {
+        if (stat?.isFile() !== true) throw new WorkspaceError("not_found", "File does not exist");
+        if (stat.size > this.limits.maxFileBytes)
+          throw new WorkspaceError("too_large", "File is too large to edit");
+        content = assertText(await readFile(abs));
+        const before = Buffer.byteLength(content);
+        for (const edit of change.edits ?? []) {
+          if (edit.oldText.length === 0)
+            throw new WorkspaceError("invalid_request", "oldText must not be empty");
+          const occurrences = content.split(edit.oldText).length - 1;
+          if (occurrences === 0)
+            throw new WorkspaceError(
+              "patch_no_match",
+              "oldText was not found; read the file again",
+            );
+          if (occurrences > 1)
+            throw new WorkspaceError(
+              "patch_ambiguous",
+              "oldText matches more than once; include more context",
+            );
+          content = content.replace(edit.oldText, () => edit.newText);
+          replacements += 1;
         }
-        const name = segments[segments.length - 1] ?? "";
-        if (!hasAllowedExtension(name))
-          throw new WorkspaceError("forbidden_type", "File type is not allowed");
-        const rel = segments.join("/");
-        if (seen.has(rel))
-          throw new WorkspaceError("invalid_request", "A path may appear only once in a patch");
-        seen.add(rel);
-        if (this.writeScope !== undefined && !this.writeScope.has(rel)) {
-          throw new WorkspaceError(
-            "write_scope_denied",
-            "Writes are restricted to the operator-defined file scope",
-          );
-        }
-        inputs.push({
-          segments,
-          edits: change.edits,
-          newFileContent: change.newFileContent,
-          hasNew,
-        });
+        delta = Buffer.byteLength(content) - before;
       }
 
-      // Pass 2: resolve files, read originals and prepare every new content in memory.
-      const prepared: {
-        abs: string;
-        content: string;
-        original: string | undefined;
-        hasNew: boolean;
-        replacements: number;
-        bytes: number;
-      }[] = [];
-      let newFiles = 0;
-      let deltaTotal = 0;
-      for (const input of inputs) {
-        const { abs, stat } = await this.resolve(input.segments, {
-          allowMissingLast: input.hasNew,
-        });
-        let content: string;
-        let replacementCount = 0;
-        let original: string | undefined;
-        let delta: number;
-        if (input.hasNew) {
-          if (stat !== undefined) throw new WorkspaceError("already_exists", "File already exists");
-          content = input.newFileContent ?? "";
-          delta = Buffer.byteLength(content);
-          newFiles += 1;
-        } else {
-          if (stat?.isFile() !== true) throw new WorkspaceError("not_found", "File does not exist");
-          if (stat.size > this.limits.maxFileBytes)
-            throw new WorkspaceError("too_large", "File is too large to edit");
-          original = assertText(await readFile(abs));
-          content = original;
-          const before = Buffer.byteLength(content);
-          for (const edit of input.edits ?? []) {
-            if (edit.oldText.length === 0)
-              throw new WorkspaceError("invalid_request", "oldText must not be empty");
-            const occurrences = content.split(edit.oldText).length - 1;
-            if (occurrences === 0)
-              throw new WorkspaceError(
-                "patch_no_match",
-                "oldText was not found; read the file again",
-              );
-            if (occurrences > 1)
-              throw new WorkspaceError(
-                "patch_ambiguous",
-                "oldText matches more than once; include more context",
-              );
-            content = content.replace(edit.oldText, () => edit.newText);
-            replacementCount += 1;
-          }
-          delta = Buffer.byteLength(content) - before;
-        }
-        if (content.includes("\0")) throw new WorkspaceError("not_text", "Content must be text");
-        const size = Buffer.byteLength(content);
-        if (size > this.limits.maxFileBytes)
-          throw new WorkspaceError("too_large", "Resulting file is too large");
-        deltaTotal += delta;
-        if (this.fileCount + newFiles > this.limits.maxFiles)
-          throw new WorkspaceError("limit_exceeded", "Too many files");
-        if (this.totalBytes + deltaTotal > this.limits.maxTotalBytes)
-          throw new WorkspaceError("limit_exceeded", "Workspace size limit reached");
-        prepared.push({
-          abs,
-          content,
-          original,
-          hasNew: input.hasNew,
-          replacements: replacementCount,
-          bytes: size,
-        });
+      if (content.includes("\0")) throw new WorkspaceError("not_text", "Content must be text");
+      const size = Buffer.byteLength(content);
+      if (size > this.limits.maxFileBytes)
+        throw new WorkspaceError("too_large", "Resulting file is too large");
+      if (this.totalBytes + delta > this.limits.maxTotalBytes) {
+        throw new WorkspaceError("limit_exceeded", "Workspace size limit reached");
       }
 
       checkCancelled(signal); // Last chance to stop before anything is written.
-      const written: typeof prepared = [];
-      try {
-        for (const item of prepared) {
-          await writeFile(item.abs, item.content, {
-            flag: item.hasNew ? "wx" : "w",
-            encoding: "utf8",
-          });
-          written.push(item);
-        }
-      } catch (error) {
-        for (const item of written.reverse()) {
-          try {
-            if (item.hasNew) await rm(item.abs, { force: true });
-            else await writeFile(item.abs, item.original ?? "", "utf8");
-          } catch {
-            // Best-effort rollback; the original error is reported below.
-          }
-        }
-        throw new WorkspaceError("workspace_setup", "The patch could not be applied", {
-          cause: error,
-        });
-      }
-      this.writes += prepared.length;
-      this.totalBytes += deltaTotal;
-      this.fileCount += newFiles;
-      return prepared.map((item) => {
-        const rel = this.toRel(item.abs);
-        this.changed.add(rel);
-        return {
-          path: rel,
-          created: item.hasNew,
-          replacements: item.replacements,
-          bytes: item.bytes,
-        };
-      });
+      await writeFile(abs, content, { flag: hasNew ? "wx" : "w", encoding: "utf8" });
+      this.writes += 1;
+      this.totalBytes += delta;
+      if (hasNew) this.fileCount += 1;
+      const rel = this.toRel(abs);
+      this.changed.add(rel);
+      return { path: rel, created: hasNew, replacements, bytes: size };
     });
   }
 

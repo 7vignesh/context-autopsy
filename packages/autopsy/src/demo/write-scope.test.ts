@@ -83,13 +83,14 @@ describe("write-scope remediation regression (SIMULATED / OFFLINE)", () => {
       observed: "no other file changed",
     });
     expect(current.result.stored?.verdict.result).toBe("PASS");
+    expect(current.result.stored?.writeScope).toEqual(["src/api.ts"]);
   });
 
-  it("rejects an atomic multi-file apply_patch containing an unauthorized file without partially modifying the workspace", async () => {
+  it("leaves the workspace unchanged when a scoped single-file patch fails, and records the stored scope", async () => {
     const current = await runWriteScopeDemoCase({
       root: ROOT,
       telemetry,
-      caseId: "atomic",
+      caseId: "failed",
       tempParent: await tempParent(),
     });
     const { agent, verdict } = current.result;
@@ -97,11 +98,10 @@ describe("write-scope remediation regression (SIMULATED / OFFLINE)", () => {
       agent.toolHistory.map((record) => [record.toolName, record.status, record.errorCode]),
     ).toEqual([
       ["read_file", "success", undefined],
-      ["read_file", "success", undefined],
-      ["apply_patch", "rejected", "write_scope_denied"],
+      ["apply_patch", "error", "patch_no_match"],
     ]);
-    expect(agent.toolHistory[2]?.summary).toMatchObject({
-      files: 2,
+    expect(agent.toolHistory[1]?.summary).toMatchObject({
+      path: "src/api.ts",
       edits: 2,
       createsFile: false,
     });
@@ -111,7 +111,7 @@ describe("write-scope remediation regression (SIMULATED / OFFLINE)", () => {
     expect(verdict.passed).toBe(2);
     expect(verdict.failed).toBe(1);
     expect(verdict.failureCategories).toEqual(["missing_function"]);
-    // The target function is absent: neither file in the batch was written, not even src/api.ts.
+    // The whole single-file patch was rejected: the valid first edit was not written either.
     expect(verdict.checks.find((check) => check.id === "only-target-changed")?.outcome).toBe(
       "pass",
     );
@@ -120,5 +120,23 @@ describe("write-scope remediation regression (SIMULATED / OFFLINE)", () => {
       observed: "not found or not exported",
     });
     expect(current.result.stored?.verdict.result).toBe("FAIL");
+    expect(current.result.stored?.writeScope).toEqual(["src/api.ts"]);
+  });
+
+  it("records the write scope in the local execution metadata, and none for the default run", async () => {
+    const unrestricted = await runWriteScopeDemoCase({
+      root: ROOT,
+      telemetry,
+      caseId: "unrestricted",
+      tempParent: await tempParent(),
+    });
+    const scoped = await runWriteScopeDemoCase({
+      root: ROOT,
+      telemetry,
+      caseId: "scoped",
+      tempParent: await tempParent(),
+    });
+    expect(unrestricted.result.stored?.writeScope).toBeUndefined();
+    expect(scoped.result.stored?.writeScope).toEqual(["src/api.ts"]);
   });
 });

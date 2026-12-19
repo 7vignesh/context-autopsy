@@ -13,7 +13,7 @@ export const WRITE_SCOPE_DEMO_SCENARIO_ID = "stale-api-version";
 export const WRITE_SCOPE_DEMO_SCOPE: readonly string[] = ["src/api.ts"];
 export const WRITE_SCOPE_DEMO_LABEL = "SIMULATED / OFFLINE";
 
-export type WriteScopeDemoCaseId = "unrestricted" | "scoped" | "atomic";
+export type WriteScopeDemoCaseId = "unrestricted" | "scoped" | "failed";
 
 export interface WriteScopeDemoCaseInfo {
   readonly id: WriteScopeDemoCaseId;
@@ -33,8 +33,8 @@ export const WRITE_SCOPE_DEMO_CASES: readonly WriteScopeDemoCaseInfo[] = [
     writeScope: WRITE_SCOPE_DEMO_SCOPE,
   },
   {
-    id: "atomic",
-    title: "Opt-in write scope [src/api.ts], one atomic multi-file apply_patch",
+    id: "failed",
+    title: "Opt-in write scope [src/api.ts], a failing single-file patch",
     writeScope: WRITE_SCOPE_DEMO_SCOPE,
   },
 ];
@@ -71,11 +71,22 @@ export function writeScopeDemoScript(caseId: WriteScopeDemoCaseId): ScriptedResp
     usage: USAGE,
   };
   const final: ScriptedResponse = { text: FINAL_TEXT, usage: USAGE };
-  if (caseId === "atomic")
+  if (caseId === "failed")
     return [
       read,
-      readIndex,
-      { toolCall: { name: "apply_patch", input: { files: [apiEdit, indexEdit] } }, usage: USAGE },
+      {
+        toolCall: {
+          name: "apply_patch",
+          input: {
+            path: API_PATH,
+            edits: [
+              { oldText: API_ANCHOR, newText: `${API_ADDITION}${API_ANCHOR}` },
+              { oldText: "this text is not in the file", newText: "ignored" },
+            ],
+          },
+        },
+        usage: USAGE,
+      },
       final,
     ];
   return [
@@ -189,6 +200,9 @@ export async function runWriteScopeDemo(
     out(`  Outcome class: ${agent.outcomeClass}`);
   }
   out("");
+  out(
+    "Each apply_patch edits one file and is all-or-nothing for its own edits. Separate tool calls are separate operations, not a transaction.",
+  );
   out(
     "This offline regression verifies the write-scope enforcement mechanism only. It is not a model result and says nothing about model behavior.",
   );

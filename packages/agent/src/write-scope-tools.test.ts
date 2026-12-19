@@ -77,44 +77,61 @@ describe("write scope through the apply_patch tool", () => {
     ]);
   });
 
-  it("supports an atomic multi-file apply_patch batch and rejects one containing an unauthorized file", async () => {
+  it("records a failed single-file patch and leaves the file unchanged", async () => {
     const fixture = await makeFixture({
       "src/api.ts": "export const api = 1;\n",
       "src/index.ts": "export const index = 1;\n",
     });
     const parent = await tempDir("ca-parent-");
-    const apiChange = {
-      path: "src/api.ts",
-      edits: [{ oldText: "api = 1", newText: "api = 2" }],
-    };
-    const indexChange = {
-      path: "src/index.ts",
-      edits: [{ oldText: "index = 1", newText: "index = 2" }],
-    };
+    const provenance = new InMemoryProvenanceStore();
+    const script: ScriptedResponse[] = [
+      { toolCall: { name: "read_file", input: { path: "src/api.ts" } }, usage },
+      {
+        toolCall: {
+          name: "apply_patch",
+          input: {
+            path: "src/api.ts",
+            edits: [
+              { oldText: "api = 1", newText: "api = 2" },
+              { oldText: "missing text", newText: "x" },
+            ],
+          },
+        },
+        usage,
+      },
+      { text: "Done.", usage },
+    ];
     const result = await runAgentTask({
-      task: { instructions: "batch edit", fixtureDir: fixture },
-      model: scriptedModel([
-        { toolCall: { name: "apply_patch", input: { files: [apiChange, indexChange] } }, usage },
-        { text: "Done.", usage },
-      ]),
+      task: { instructions: "change api", fixtureDir: fixture },
+      model: scriptedModel(script),
       provider: "mock.provider",
       modelName: "mock-model",
       telemetry,
       tempParent: parent,
+      provenance,
       writeScope: ["src/api.ts"],
+      verify: (files) => ({
+        passed: files["src/api.ts"] === "export const api = 1;\n",
+        checks: { unchanged: files["src/api.ts"] === "export const api = 1;\n" },
+      }),
     });
     expect(result.filesChanged).toEqual([]);
-    expect(result.toolHistory.map((h) => [h.toolName, h.status, h.errorCode])).toEqual([
-      ["apply_patch", "rejected", "write_scope_denied"],
+    expect(result.verification).toEqual({ passed: true, checks: { unchanged: true } });
+    expect(
+      result.toolHistory.map((h) => [h.toolName, h.status, h.errorCode, h.summary.path]),
+    ).toEqual([
+      ["read_file", "success", undefined, "src/api.ts"],
+      ["apply_patch", "error", "patch_no_match", "src/api.ts"],
     ]);
-    expect(result.toolHistory[0]?.summary).toMatchObject({
-      files: 2,
-      edits: 2,
-      createsFile: false,
-    });
+    expect(
+      provenance.toolExecutions[0]?.rows.map((row) => [row.toolName, row.status, row.errorCode]),
+    ).toEqual([
+      ["read_file", "success", undefined],
+      ["apply_patch", "error", "patch_no_match"],
+    ]);
   });
 
-  it("applies an authorized multi-file batch when every path is in scope", async () => {
+  it("rejects the removed multi-file files shape as invalid arguments", async () => {
     const fixture = await makeFixture({
       "src/api.ts": "export const api = 1;\n",
       "src/index.ts": "export const index = 1;\n",
@@ -141,9 +158,18 @@ describe("write scope through the apply_patch tool", () => {
       modelName: "mock-model",
       telemetry,
       tempParent: parent,
-      writeScope: ["src/api.ts", "src/index.ts"],
+      writeScope: ["src/api.ts"],
+      verify: (files) => ({
+        passed:
+          files["src/api.ts"] === "export const api = 1;\n" &&
+          files["src/index.ts"] === "export const index = 1;\n",
+        checks: { unchanged: true },
+      }),
     });
-    expect(result.filesChanged).toEqual(["src/api.ts", "src/index.ts"]);
-    expect(result.toolHistory.map((h) => h.status)).toEqual(["success"]);
+    expect(result.filesChanged).toEqual([]);
+    expect(result.verification).toEqual({ passed: true, checks: { unchanged: true } });
+    expect(result.toolHistory.map((h) => [h.toolName, h.status, h.errorCode])).toEqual([
+      ["apply_patch", "rejected", "invalid_arguments"],
+    ]);
   });
 });

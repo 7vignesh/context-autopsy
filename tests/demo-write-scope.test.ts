@@ -51,10 +51,12 @@ describe("pnpm demo:write-scope entry point", () => {
     expect(result.stdout).toContain("Files changed: src/api.ts");
     expect(result.stdout).toContain("PASS — 8 passed, 0 failed");
     expect(result.stdout).toContain("Case 3: Opt-in write scope");
+    expect(result.stdout).toContain("apply_patch error (patch_no_match)");
     expect(result.stdout).toContain("Files changed: (none)");
     expect(result.stdout).toContain("FAIL — 2 passed, 1 failed");
+    expect(result.stdout).toContain("not a transaction");
     expect(result.stdout).toContain("Offline telemetry");
-    expect(result.stdout).toContain("Tool spans: 11; error status: 2 (apply_patch, apply_patch)");
+    expect(result.stdout).toContain("Tool spans: 10; error status: 2 (apply_patch, apply_patch)");
     expect(result.stdout).toContain("Verification spans: 3 (FAIL 7/1; PASS 8/0; FAIL 2/1)");
     expect(result.stdout).toMatch(/not a model result/);
     expect(readdirSync(dir)).toEqual([".env"]);
