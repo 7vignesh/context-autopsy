@@ -114,14 +114,17 @@ export function EmptyState({
   title,
   children,
   action,
+  headingLevel = 2,
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  headingLevel?: 1 | 2;
 }) {
+  const Heading = headingLevel === 1 ? "h1" : "h2";
   return (
     <div className="rounded-md border border-dashed border-line-strong px-6 py-10 text-center">
-      <p className="text-[14px] font-medium text-ink">{title}</p>
+      <Heading className="text-[14px] font-medium text-ink">{title}</Heading>
       {children === undefined ? null : (
         <div className="mx-auto mt-1 max-w-md text-[13px] text-mute">{children}</div>
       )}

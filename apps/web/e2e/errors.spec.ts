@@ -4,10 +4,13 @@ import { expectNothingPrivate } from "./fixtures";
 
 test.describe("missing and unreadable data", () => {
   test("an unknown or malformed investigation ID shows a not-found page", async ({ page }) => {
+    const clientErrors: string[] = [];
+    page.on("pageerror", (error) => clientErrors.push(error.message));
     await page.goto("/investigations/inv_00000000-0000-4000-a000-000000000000");
-    await expect(page.getByText("Page not found")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     await page.goto("/investigations/..%2F..%2Fetc%2Fpasswd");
-    await expect(page.getByText("Page not found")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+    expect(clientErrors).toEqual([]);
   });
 
   test("local mode without a database says so and reveals no path", async ({ page }) => {
