@@ -1,0 +1,59 @@
+{
+  "budgets": {
+    "baseTimeoutMs": 60000,
+    "maxModelCalls": 12,
+    "maxOutputTokens": 2048,
+    "maxToolCalls": 20,
+    "maxTotalTokens": 200000,
+    "timeoutMs": 150000
+  },
+  "controlScenarioFile": "experiments/fossel-hook-input/control-scenario.json",
+  "controlScenarioHash": "e101c8f8fbc08011b0993f697e4686a852046bf2cebba9b5cc28ac9f303cbe44",
+  "controlScenarioId": "fossel-hook-input-control",
+  "expectedBaselineRevisionIds": [
+    "conv-h04@1",
+    "dec-h03@1",
+    "doc-h02@1",
+    "mem-h01@1",
+    "mem-h05@1"
+  ],
+  "experimentId": "p11c-fossel-feasibility-pilot",
+  "fixtureHash": "e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5",
+  "fixturePath": "benchmarks/fixtures/fossel-hook-input",
+  "model": {
+    "model": "gemini-3.1-flash-lite",
+    "provider": "google"
+  },
+  "pacing": {
+    "allowanceMs": 90000,
+    "maxRequestsPerMinute": 8,
+    "minIntervalMs": 7500,
+    "windowMs": 60000
+  },
+  "protocol": {
+    "id": "p11-feasibility",
+    "kind": "single-baseline-feasibility-pilot",
+    "maxModelRequests": 12,
+    "version": "p11-feasibility-v1"
+  },
+  "scenarioFile": "experiments/fossel-hook-input/scenario.json",
+  "scenarioHash": "8868e62eda028d3666c272d83a46bb25adb917bc8347bac7aed1f0ac4af38f79",
+  "scenarioId": "fossel-hook-input",
+  "schemaVersion": 1,
+  "source": {
+    "license": "MIT",
+    "repository": "https://github.com/7vignesh/fossel",
+    "revision": "8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b",
+    "tag": "v2.3.2"
+  },
+  "sourcePolicy": {
+    "neverCountedAsBaseline": true,
+    "requiresConclusiveVerdict": true
+  },
+  "taskSha256": "bcd4f2499c2c5fb53c7b2a78c6f324f3be573e952e006bf94d226cc20ca2960c",
+  "verifier": {
+    "revision": "p11-hardened-1",
+    "specSha256": "35ab5db97087c6e9650d6be10efe3d136f31a15aef2ecf4a89382dd63af211af",
+    "version": "1.0.0"
+  }
+}

@@ -31,8 +31,14 @@ export {
   simulatedResponsesWithCode,
 } from "./simulated.js";
 export type { Quality } from "./simulated.js";
-export { effectiveBudgets } from "./budgets.js";
-export type { BudgetCaps, Budgets } from "./budgets.js";
+export {
+  FEASIBILITY_MAX_MODEL_CALLS,
+  FEASIBILITY_PROTOCOL_ID,
+  FEASIBILITY_PROTOCOL_VERSION,
+  effectiveBudgets,
+  experimentalProtocolBudgets,
+} from "./budgets.js";
+export type { BudgetCaps, Budgets, ExperimentalProtocolBudget } from "./budgets.js";
 export { claimsSuccess, describeAgentReport } from "./report.js";
 export type { AgentReport } from "./report.js";
 export { previewContext } from "./preview.js";

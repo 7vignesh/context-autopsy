@@ -265,6 +265,12 @@ Live execution (P11B) awaits fresh explicit approval after the pre-live verifier
 amendment (revision `p11-hardened-1`, documented in the protocol). The P9B record below is
 unchanged.
 
+P11C is a separate, experimental-only single-baseline **feasibility pilot** under protocol
+`p11-feasibility-v1` (maximum 12 requests, unchanged fixture/task/original baseline context/model
+and hardened verifier, own isolated database). It is predeclared in
+[FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md) and does not alter the P11/P11B
+configurations, database or INCONCLUSIVE verdicts.
+
 ## Existing live evidence
 
 - Live write-scope confirmation (2026-12-19, after PR #14): one incomplete run above, verifier

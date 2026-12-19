@@ -42,3 +42,59 @@ export function effectiveBudgets(scenario: Budgets, caps: BudgetCaps = {}): Budg
     timeoutMs: lowest("timeoutMs"),
   };
 }
+
+/**
+ * Experimental-only budget protocols. These are not available to scenarios, benchmarks, replays
+ * or the historical six-request laboratory ceiling: only a caller holding the exact protocol id
+ * and version can pass these budgets, and only to the dedicated versioned pilot runner.
+ */
+export const FEASIBILITY_PROTOCOL_ID = "p11-feasibility";
+export const FEASIBILITY_PROTOCOL_VERSION = "p11-feasibility-v1";
+export const FEASIBILITY_MAX_MODEL_CALLS = 12;
+
+export interface ExperimentalProtocolBudget {
+  readonly protocolId: typeof FEASIBILITY_PROTOCOL_ID;
+  readonly protocolVersion: typeof FEASIBILITY_PROTOCOL_VERSION;
+  readonly budgets: Budgets;
+}
+
+const EXPERIMENTAL_LIMITS: Readonly<Record<keyof Budgets, number>> = {
+  maxModelCalls: FEASIBILITY_MAX_MODEL_CALLS,
+  maxToolCalls: 30,
+  maxTotalTokens: 200_000,
+  maxOutputTokens: 4096,
+  timeoutMs: 300_000,
+};
+
+/**
+ * Validates an explicitly named experimental protocol's budgets. Historical scenario budgets are
+ * still capped at six model requests by effectiveBudgets; this path exists only for the declared
+ * experimental protocol and rejects any unknown id/version or value above the experimental caps.
+ */
+export function experimentalProtocolBudgets(policy: ExperimentalProtocolBudget): Budgets {
+  if (
+    policy.protocolId !== FEASIBILITY_PROTOCOL_ID ||
+    policy.protocolVersion !== FEASIBILITY_PROTOCOL_VERSION
+  ) {
+    throw new ScenarioError("invalid", "Unknown experimental budget protocol");
+  }
+  for (const key of KEYS) {
+    const value = policy.budgets[key];
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      throw new ScenarioError("invalid", `Experimental budget ${key} must be a positive integer`);
+    }
+    if (value > EXPERIMENTAL_LIMITS[key]) {
+      throw new ScenarioError(
+        "invalid",
+        `Experimental budget ${key} exceeds the protocol maximum ${EXPERIMENTAL_LIMITS[key]}`,
+      );
+    }
+  }
+  return {
+    maxModelCalls: policy.budgets.maxModelCalls,
+    maxToolCalls: policy.budgets.maxToolCalls,
+    maxTotalTokens: policy.budgets.maxTotalTokens,
+    maxOutputTokens: policy.budgets.maxOutputTokens,
+    timeoutMs: policy.budgets.timeoutMs,
+  };
+}
