@@ -60,7 +60,7 @@ export function Section({
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className="mt-9 scroll-mt-20 border-t border-line pt-5 first-of-type:mt-2 first-of-type:border-t-0"
+      className="mt-9 scroll-mt-28 border-t border-line pt-5 first-of-type:mt-2 first-of-type:border-t-0 sm:scroll-mt-20"
     >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">

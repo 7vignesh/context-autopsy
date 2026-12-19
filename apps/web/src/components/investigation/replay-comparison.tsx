@@ -3,7 +3,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import { X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   ConditionView,
   EffectView,
@@ -233,7 +233,7 @@ function Drawer({
                   </Dialog.Description>
                 </div>
                 <Dialog.Close
-                  className="rounded p-1.5 text-mute hover:bg-raised hover:text-ink"
+                  className="rounded p-2 text-mute hover:bg-raised hover:text-ink"
                   aria-label="Close evidence"
                 >
                   <X size={16} aria-hidden="true" />
@@ -401,6 +401,13 @@ export function ReplayComparison({
 }) {
   const [basis, setBasis] = useState<Basis>("operational");
   const [openId, setOpenId] = useState<string | null>(null);
+  // Radix has no Dialog.Trigger here, so the row that opened the drawer gets focus back explicitly.
+  const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const closeDrawer = (): void => {
+    setOpenId(null);
+    const trigger = lastTrigger.current;
+    if (trigger !== null) window.setTimeout(() => trigger.focus(), 0);
+  };
   const baseline = replay.baseline;
   const all = useMemo(
     () => [...(baseline === null ? [] : [baseline]), ...replay.conditions],
@@ -520,7 +527,10 @@ export function ReplayComparison({
                       <li key={c.conditionId} className="border-b border-line last:border-b-0">
                         <button
                           type="button"
-                          onClick={() => setOpenId(c.conditionId)}
+                          onClick={(event) => {
+                            lastTrigger.current = event.currentTarget;
+                            setOpenId(c.conditionId);
+                          }}
                           aria-label={`Inspect evidence for ${conditionName(c)}`}
                           data-testid={`condition-${c.conditionId}`}
                           className={clsx(
@@ -607,7 +617,7 @@ export function ReplayComparison({
         baseline={baseline}
         basis={basis}
         evidenceMode={evidenceMode}
-        onClose={() => setOpenId(null)}
+        onClose={closeDrawer}
       />
     </Section>
   );
