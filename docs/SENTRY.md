@@ -123,7 +123,7 @@ Exact-key attributes, all on the allowlist (any other key, or a value that fails
 
 Never sent: memory or correction contents, source code, paths, prompts, patches, tool arguments, revision IDs, content hashes, the seed, verifier observations or credentials. The tests send a full investigation through the real SDK with an in-memory transport and search every transmitted item for canaries (memory text, correction text, file paths, patch text, revision IDs, the scenario name, the DSN key and an API key). The DSN appears in the envelope header, as the protocol requires to address Sentry, and is not part of the items.
 
-A successful flush still does not prove ingestion. No live investigation has been sent to Sentry.
+A successful flush still does not prove ingestion. The P9B live investigation flushed its telemetry to the configured Sentry project; its ingestion is still pending confirmation by the maintainer. Trace IDs for that check are in [LIVE-VALIDATION.md](LIVE-VALIDATION.md).
 
 ## Context guard traces (P6)
 

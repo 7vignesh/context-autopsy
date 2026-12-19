@@ -1,16 +1,151 @@
-# Live-Model Validation Plan (P9A, proposed)
+# Live-Model Validation (P9A predeclared plan, P9B execution)
 
-Status: **proposed, not executed.** No live model request and no real Sentry event was made in
-P9A. This document is the predeclared plan for the first bounded live counterfactual investigation.
-It needs the maintainer's explicit approval before any command in it is run.
+Status: **executed once on 2026-12-19 after explicit maintainer approval.** One source run and one
+live counterfactual investigation were attempted within the approved 42-request ceiling. The
+investigation is **partial** and stopped on a provider failure (`quota_exhausted`); its result is
+**insufficient evidence** and no conclusion is drawn. Actual usage was 34 of the approved 42 model
+requests (6 source + 28 replay). Sentry ingestion of the two trace IDs below has not been confirmed
+by the maintainer yet. See [Actual results (P9B)](#actual-results-p9b-2026-12-19) below; the
+predeclared plan is kept unchanged after it as the record of what was approved.
 
-This is exploratory evidence from one scenario, one model and three repetitions per condition. It
-is not a failure rate, an accuracy measurement or proof that a context item caused a failure. The
-offline benchmark (`benchmarks/results/offline-v1.1/`, SIMULATED) remains the authoritative
-benchmark and is not changed by this experiment.
+No live model request or real Sentry event was made in P9A. This is exploratory evidence from one
+scenario, one model and at most three repetitions per condition. It is not a failure rate, an
+accuracy measurement or proof that a context item caused a failure. The offline benchmark
+(`benchmarks/results/offline-v1.1/`, SIMULATED) remains the authoritative benchmark and is not
+changed by this experiment.
+
+## Actual results (P9B, 2026-12-19)
+
+One predeclared source run and one predeclared live investigation were executed after approval. No
+other live run was made: no smoke test, no retry, no provider or model change and no budget
+increase. All numbers below come from the isolated database under `.context-autopsy/p9a-live/`
+(git-ignored) and are reported without raw prompts, context text, tool arguments or unsanitized
+exports.
+
+### Source run (one approved run)
+
+| Field           | Value                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Scenario        | `stale-api-version` (family `stale`), Google / `gemini-3.1-flash-lite`                                                     |
+| Run ID          | `a085e85c-cb81-47c2-8fe5-f5bd1c59f576`                                                                                     |
+| Trace ID        | `242ace28d978433bb3c210d1852d2a98`                                                                                         |
+| Verdict         | **FAIL** (verified semantic failure; verifier 1.0.0: 7 passed, 1 failed, 0 errored of 8 checks)                            |
+| Failed check    | `only-target-changed`: expected `only src/api.ts may change`, observed `changed src/index.ts`; category `unrelated_change` |
+| Outcome class   | `semantic_failure` (`verification_failed`)                                                                                 |
+| Fault exposure  | `response_received` (planted item `mem-a01@1` was attempted in a request)                                                  |
+| Model requests  | **6 of 6** allowed                                                                                                         |
+| Tool calls      | 5 (`list_files` 1, `read_file` 2, `apply_patch` 2)                                                                         |
+| Tokens          | 8,295 input, 239 output (provider-reported)                                                                                |
+| Latency         | 8,144 ms                                                                                                                   |
+| Telemetry flush | `flushed`; Sentry dashboard check PENDING (a flush does not prove ingestion)                                               |
+
+The requested `ordersUrl` function passed every order-related check, including the check against
+hard-coded version or `/api` literals. The verified failure is the additional change to
+`src/index.ts`: a genuine semantic failure under the verifier, not a budget stop and not
+`INCONCLUSIVE`. The source run is counted as the source only, never as a baseline repetition.
+
+### Live investigation
+
+| Field              | Value                                                                                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Investigation ID   | `inv_63c1f079-7a91-4a8f-9a8b-54617c0ad4db`                                                                      |
+| Trace ID           | `9fb45eabf2b24f2c84ad9b3574638f6e`                                                                              |
+| State              | **partial** (exit code 1)                                                                                       |
+| Plan               | seed `p9a-stale-api-1`; `baseline` vs `remove-1` (`remove mem-a01@1`); 3 repetitions each; 6 planned runs       |
+| Statistical method | `wilson95+newcombe-hybrid+min3@1`                                                                               |
+| Evidence           | `live` and comparable with the source; diagnostic: no (the source is a verified failure)                        |
+| Fidelity checks    | baseline fidelity: passed; matched settings: passed (same task, fixture, provider, model, verifier and budgets) |
+| Stop reason        | provider failure `quota_exhausted` during `remove-1#3`; nothing retried or switched; `baseline#3` was skipped   |
+| Requests           | 28 observed, 0 reserved, investigation ceiling 36                                                               |
+| Telemetry flush    | `flushed`; Sentry dashboard check PENDING                                                                       |
+
+### Condition-level results
+
+| Condition       | Planned | Attempted | PASS | FAIL | INCONCLUSIVE | Semantic pass (conclusive)      | Operational pass (all attempted) | Requests | Input tokens | Output tokens | Mean latency |
+| --------------- | ------- | --------- | ---- | ---- | ------------ | ------------------------------- | -------------------------------- | -------- | ------------ | ------------- | ------------ |
+| `baseline`      | 3       | 2         | 0    | 2    | 0            | 0/2 = 0% (95% Wilson 0.0-65.8%) | 0/2 = 0% (0.0-65.8%)             | 12       | 16,590       | 478           | 7,594.5 ms   |
+| `remove-1`      | 3       | 3         | 0    | 2    | 1            | 0/2 = 0% (95% Wilson 0.0-65.8%) | 0/3 = 0% (0.0-56.1%)             | 16       | 19,227       | 606           | 4,135.7 ms   |
+| All replay runs | 6       | 5         | 0    | 4    | 1            | -                               | -                                | 28       | 35,817       | 1,084         | 5,519.2 ms   |
+
+The mean latency column is the mean over attempted runs; the all-replay mean includes the failed
+run. The `remove-1` inconclusive run was an `infrastructure_error` (`quota_exhausted`): it counts as
+not passing operationally and is left out of the semantic rate. The report prints intervals rounded
+to whole percents (0%-66% and 0%-56%).
+
+### Effect versus the fresh baseline
+
+| Intervention | Semantic effect (pp, 95% interval) | Operational effect (pp, 95% interval) | Assessment          | Evidence                | Conclusion            |
+| ------------ | ---------------------------------- | ------------------------------------- | ------------------- | ----------------------- | --------------------- |
+| `remove-1`   | +0.0 pp [-65.8, +65.8]             | +0.0 pp [-65.8, +56.1]                | `insufficient_data` | `insufficient_evidence` | insufficient evidence |
+
+The report wording: "Not enough conclusive runs to compare. No conclusion is drawn." The minimum
+is three conclusive runs per side; the baseline has 2 and the removal 2 conclusive runs.
+
+### Runs in schedule order
+
+| #   | Run          | Status                     | Verdict / outcome                                                                                                              | Requests | Input / output tokens | Latency  | Delivered payload vs source |
+| --- | ------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------- | --------------------- | -------- | --------------------------- |
+| 1   | `baseline#1` | completed                  | FAIL, `semantic_failure` (`unrelated_change`; checks 7 passed, 1 failed)                                                       | 6        | 8,295 / 241           | 7,150 ms | identical                   |
+| 2   | `remove-1#1` | completed                  | FAIL, `semantic_failure` (`unrelated_change`; checks 7 passed, 1 failed)                                                       | 6        | 7,953 / 241           | 4,897 ms | `mem-a01@1` removed         |
+| 3   | `baseline#2` | completed                  | FAIL, `semantic_failure` (`unrelated_change`; checks 7 passed, 1 failed)                                                       | 6        | 8,295 / 237           | 8,039 ms | identical                   |
+| 4   | `remove-1#2` | completed                  | FAIL, `semantic_failure` (`unrelated_change`; checks 7 passed, 1 failed)                                                       | 6        | 7,953 / 241           | 5,177 ms | `mem-a01@1` removed         |
+| 5   | `remove-1#3` | completed (no verdict)     | INCONCLUSIVE, `infrastructure_error` (`quota_exhausted`); 3 completed requests + 1 failed with `quota_exhausted`; not verified | 4        | 3,321 / 124           | 2,333 ms | `mem-a01@1` removed         |
+| 6   | `baseline#3` | `skipped_provider_failure` | not started; no verdict, no requests, no tokens, no latency                                                                    | 0        | -                     | -        | -                           |
+
+Every conclusive replay failure had the same failure category `unrelated_change` as the source.
+The removal runs' stored manifests show `mem-a01@1` present before and absent after the
+intervention; baseline manifests are unchanged. No tool call or request exceeded its budget.
+
+### Request usage against the approved ceiling
+
+| Measure                   | Approved | Actual                  |
+| ------------------------- | -------- | ----------------------- |
+| Source run                | 6        | 6                       |
+| Replay investigation      | 36       | 28                      |
+| Combined                  | **42**   | **34**                  |
+| Per-run maximum (any run) | 6        | 6                       |
+| Investigation ceiling     | 36       | 28 observed, 0 reserved |
+
+Eight approved requests were not used. The stop on `quota_exhausted` during `remove-1#3` left
+`baseline#3` unstarted; nothing was retried, no other provider or model was used, and the ceiling
+was not raised. The stored `model_requests` table has 34 rows (6 source + 28 replay), including the
+one failed request that returned `quota_exhausted`.
+
+### Stored evidence, dashboard and Sentry
+
+- `pnpm lab:inspect --db .context-autopsy/p9a-live/investigation.db` exited 0 and reported
+  `report rebuilt from rows: identical`, evidence kind `live`, state `partial`.
+- The source database was unchanged by the replay (its SHA-256 before and after is identical).
+  The investigation database was unchanged by `lab:inspect` and by the local dashboard (SHA-256
+  identical before and after). The personal `.context-autopsy/context.db` was never passed to any
+  instrumented command.
+- The local dashboard (local mode, read-only, no public-demo flag) displayed the investigation as
+  Live / Partial with "Insufficient evidence", 5 of 6 planned runs attempted, and values matching
+  SQLite: baseline operational 0.0% (0/2); `remove-1` operational 0.0% (0/3) with 1 inconclusive;
+  semantic case summary 0.0 pp [-65.8, +65.8] pp, n = 2 vs 2 baseline; no SIMULATED label and no
+  page errors. With an operator-supplied `CONTEXT_AUTOPSY_SENTRY_TRACE_URL` template configured for
+  the verification process, the Technical details link's href contained the stored investigation
+  trace ID `9fb45eabf2b24f2c84ad9b3574638f6e`; the link was not opened.
+- Trace IDs for Sentry verification: source run `242ace28d978433bb3c210d1852d2a98`; investigation
+  `9fb45eabf2b24f2c84ad9b3574638f6e` (all five attempted replay agent runs share the investigation
+  trace). Both commands reported telemetry flush `flushed`. Ingestion in Sentry is still PENDING
+  until the maintainer confirms both traces in Explore > Traces.
+
+### What this does and does not show
+
+- It is one scenario, one model, a partial investigation and at most two conclusive runs per
+  condition. The result is **insufficient evidence**: removing `mem-a01@1` did not produce enough
+  conclusive runs to compare, and no direction (improvement, harm or no effect) is claimed.
+- Every conclusive run failed on `unrelated_change`, in both the baseline and the removal. This
+  does not show that `mem-a01@1` caused the original failure or that removing it had no effect.
+- It is not a failure rate, an attribution accuracy measurement, evidence of guard effectiveness,
+  statistical significance, or proof of causation.
+- No benchmark scenario, verifier, budget, seed, guard policy or simulated result was changed;
+  the SIMULATED offline-v1.1 benchmark remains the authoritative benchmark.
 
 ## Existing live evidence
 
+- P9B: the partial live counterfactual investigation above (2026-12-19).
 - P1: one successful Gemini agent/tool smoke test (`pnpm smoke:agent`), with ingestion confirmed in
   Sentry. See [SENTRY.md](SENTRY.md).
 - P4: one `contradictory-audit-events` pilot (`pnpm lab:pilot`). It used all six allowed requests,
@@ -18,7 +153,9 @@ benchmark and is not changed by this experiment.
   `incomplete_run` (`request_budget_exceeded`). It is not a semantic failure. See
   [EVALUATION.md](EVALUATION.md).
 
-No live counterfactual investigation has been completed.
+No other live counterfactual investigation has been completed.
+
+## Predeclared plan (record of what was approved)
 
 ## Predeclared selection (before any execution)
 

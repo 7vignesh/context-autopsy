@@ -6,7 +6,7 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P8 are merged. P9A (release readiness: security review, end-to-end integration test, deployment preparation and a predeclared live-validation plan) is implemented and in review. The repository contains one set of offline benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** The dashboard reads those results and a SIMULATED demonstration dataset; there is no real-model evaluation of any guard. One live pilot (P4) has been run and it was inconclusive; no live counterfactual investigation has been completed. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the dashboard, the replay demonstration and the benchmark print is SIMULATED.** What exists:
+**Milestones P0 to P9A are merged. P9B (one bounded live counterfactual investigation) has been executed and is in review. The repository contains one set of offline benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** The dashboard reads those results and a SIMULATED demonstration dataset; there is no real-model evaluation of any guard. Two live single-scenario pilots have been run: the P4 pilot was inconclusive, and the P9B live investigation is **partial** (provider quota stopped it) with **insufficient evidence** and no conclusion. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the dashboard, the replay demonstration and the benchmark print is SIMULATED.** What exists:
 
 - A strict TypeScript pnpm workspace with seven packages (`agent`, `context`, `verifier`, `telemetry`, `storage`, `autopsy`, `dashboard-schema`) and the Next.js dashboard in `apps/web`.
 - ESLint, Prettier, Vitest and Playwright, wired to root scripts, and a CI workflow (install, lint, format check, typecheck, unit tests, web build, Playwright) on Ubuntu and Windows.
@@ -49,7 +49,7 @@ What it does not show: it does not measure a real model, a real provider, a cost
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
-Context guards and remediation (P6), benchmark experiments (P7), the P8 dashboard and the P9A release-readiness work are implemented. Everything they report is SIMULATED: no benchmark has been run against a real model, and this repository contains no measured real-model results. P9A only prepares a bounded live experiment ([docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md)); it has not been executed and needs approval first. The public demo deployment is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); nothing has been deployed or paid for. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Context guards and remediation (P6), benchmark experiments (P7), the P8 dashboard and the P9A release-readiness work are implemented. Everything they report is SIMULATED: no benchmark has been run against a real model, and this repository contains no measured real-model results. P9B executed the predeclared bounded live experiment once: one verified-failure source run, a partial live investigation that stopped on provider `quota_exhausted`, and an **insufficient-evidence** result (baseline 0/2 conclusive passes vs removal 0/2; 34 of 42 approved requests used). It is exploratory evidence about one scenario and one model, not a failure rate or a causal claim; the sanitized results and limitations are in [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md). The public demo deployment is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); nothing has been deployed or paid for. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
 
@@ -93,7 +93,7 @@ To check stored investigation reports read-only (no model, no credentials, no wr
 pnpm lab:inspect --db .context-autopsy/p9a-live/investigation.db
 ```
 
-Public deployment of the read-only dashboard is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (`CONTEXT_AUTOPSY_PUBLIC_DEMO=1` serves the committed dataset and disables local databases). The predeclared plan for the first bounded live experiment is in [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md); it has not been run.
+Public deployment of the read-only dashboard is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (`CONTEXT_AUTOPSY_PUBLIC_DEMO=1` serves the committed dataset and disables local databases). The first bounded live experiment, its predeclared plan and its actual sanitized results (partial, insufficient evidence) are in [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md).
 
 ## Problem
 
@@ -137,7 +137,7 @@ Details and dependency rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [docs/SECURITY.md](docs/SECURITY.md) security model
 - [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) P9A security review, control-to-test matrix and dependency audit
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) public demo deployment guide and smoke checks
-- [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md) predeclared, unexecuted plan for the first live counterfactual investigation
+- [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md) predeclared plan and actual results of the first bounded live counterfactual investigation (P9B)
 - [docs/ROADMAP.md](docs/ROADMAP.md) milestones P0 to P10
 - [AGENTS.md](AGENTS.md) contributor and coding-agent conventions
 

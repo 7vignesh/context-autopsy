@@ -1,6 +1,6 @@
 # Evaluation
 
-Status: methodology and results. The offline benchmark has been run once in full as offline-v1.1; its 1440 executions are SIMULATED and committed in `benchmarks/results/offline-v1.1`. No real-model benchmark exists, and results are only ever produced by the benchmark runner.
+Status: methodology and results. The offline benchmark has been run once in full as offline-v1.1; its 1440 executions are SIMULATED and committed in `benchmarks/results/offline-v1.1`. No real-model benchmark exists, and results are only ever produced by the benchmark runner. One small live counterfactual investigation was run later as exploratory evidence (P9B, partial, insufficient evidence); it is not a benchmark and is documented in [LIVE-VALIDATION.md](LIVE-VALIDATION.md).
 
 ## Goals
 
@@ -156,7 +156,7 @@ Replay asks one narrow question: when one delivered context item is removed, rep
 
 ### Simulation versus live evidence
 
-Everything produced by `pnpm demo:autopsy` and by the offline tests is **simulated**: a scripted or seeded random program stands in for the model. Its behavior is written by a person and says nothing about any real model. The simulated model in the demo reads its delivered context and a seeded random stream. It is never given a condition name, a benchmark label or an expected verdict. Its numbers show that the machinery works and what its output looks like. They are not results. Reports carry an evidence kind (`simulated`, `live` or `mixed`) derived from both the source run and the replays, and every simulated output is labelled SIMULATED. No live replay has been run, so this repository contains no live attribution evidence.
+Everything produced by `pnpm demo:autopsy` and by the offline tests is **simulated**: a scripted or seeded random program stands in for the model. Its behavior is written by a person and says nothing about any real model. The simulated model in the demo reads its delivered context and a seeded random stream. It is never given a condition name, a benchmark label or an expected verdict. Its numbers show that the machinery works and what its output looks like. They are not results. Reports carry an evidence kind (`simulated`, `live` or `mixed`) derived from both the source run and the replays, and every simulated output is labelled SIMULATED. One bounded live investigation has been run (P9B, partial, insufficient evidence; see [LIVE-VALIDATION.md](LIVE-VALIDATION.md)). It is exploratory evidence from one scenario and one model, not a benchmark or live attribution accuracy measurement.
 
 ### Live replay workflow and budgets
 
@@ -178,11 +178,22 @@ A run that finishes normally usually needs fewer requests (the simulated runs us
 
 ### The P4 pilot and replay
 
-The only live run so far is the P4 pilot recorded above: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one.
+The P4 pilot was the only live run when the P5 replay workflow was written: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one. A later single live investigation was run in P9B on `stale-api-version` (see above and [LIVE-VALIDATION.md](LIVE-VALIDATION.md)); it is partial and insufficient evidence, and it does not change this limitation.
 
-### Planned first live counterfactual investigation (P9A)
+### First live counterfactual investigation (P9B, exploratory)
 
-A small, predeclared live experiment is documented in [LIVE-VALIDATION.md](LIVE-VALIDATION.md): one source run on a sealed scenario chosen for task simplicity, one justified removal, three repetitions per condition, and a combined ceiling of 42 model requests. It has **not** been executed; no live counterfactual investigation, live attribution result or live replay evidence exists in this repository. Any result it produces later would be exploratory evidence from one scenario and one model, not a failure rate or a method validation.
+On 2026-12-19, after maintainer approval, one bounded live investigation was executed on
+`stale-api-version` with `google / gemini-3.1-flash-lite` (one source run plus baseline versus
+removal of `mem-a01@1`, three repetitions per condition, seed `p9a-stale-api-1`, approved ceiling 42
+requests). It used 34 requests total and is recorded in [LIVE-VALIDATION.md](LIVE-VALIDATION.md).
+The source run was a verified semantic failure (`unrelated_change`; 7 of 8 checks passed), and the
+investigation is **partial** because the provider returned `quota_exhausted` during the third removal
+run. The result is **insufficient evidence**: baseline 0/2 and removal 0/2 conclusive passes
+(semantic effect +0.0 pp [-65.8, +65.8]; operational 0/2 vs 0/3; evidence
+`insufficient_evidence`). No conclusion is drawn; this is one scenario, one model and at most two
+conclusive runs per condition, not a failure rate, an attribution accuracy measurement or proof of
+causation. The SIMULATED offline-v1.1 benchmark above is unchanged and remains the authoritative
+benchmark.
 
 ## Context guards (P6)
 
