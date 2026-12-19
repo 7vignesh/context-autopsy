@@ -7,7 +7,9 @@ import type { Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
 import { runScenario } from "../lab/runner.js";
 import type { ScenarioRunResult } from "../lab/runner.js";
-import { ReplayError, scopedReplayReason } from "./source.js";
+import { experimentalProtocolBudgets } from "../lab/budgets.js";
+import type { ExperimentalProtocolBudget } from "../lab/budgets.js";
+import { ReplayError, sameBudgets, scopedReplayReason } from "./source.js";
 import type { HistoricalSource, ReplayTarget } from "./source.js";
 
 export interface ReplayRunOptions {
@@ -23,6 +25,8 @@ export interface ReplayRunOptions {
   readonly runId?: string;
   /** Optional shared pacer applied at the model-request boundary. Omitted: no pacing. */
   readonly pacing?: RequestPacer;
+  /** Experimental-only budget protocol; omitted for all historical replays. */
+  readonly experimentalProtocolBudget?: ExperimentalProtocolBudget;
 }
 
 export interface ReplayRunResult {
@@ -52,6 +56,14 @@ export async function runReplay(options: ReplayRunOptions): Promise<ReplayRunRes
     throw new ReplayError("scenario_mismatch", "The scenario does not match the source run");
   if (loaded.scenario.fixture.hash !== source.fixtureHash)
     throw new ReplayError("fixture_mismatch", "The fixture does not match the source run");
+  if (options.experimentalProtocolBudget !== undefined) {
+    const protocol = experimentalProtocolBudgets(options.experimentalProtocolBudget);
+    if (!sameBudgets(protocol, target.budgets))
+      throw new ReplayError(
+        "incompatible",
+        "The experimental protocol budgets do not match the replay target budgets",
+      );
+  }
 
   const runId = options.runId ?? randomUUID();
   if (runId === source.runId)
@@ -79,7 +91,9 @@ export async function runReplay(options: ReplayRunOptions): Promise<ReplayRunRes
     mode: target.mode,
     telemetry: options.telemetry,
     resultsDb: options.resultsDb,
-    budgetCaps: target.budgets,
+    ...(options.experimentalProtocolBudget !== undefined
+      ? { experimentalProtocolBudget: options.experimentalProtocolBudget }
+      : { budgetCaps: target.budgets }),
     fixedContext: { snapshot: intervention.snapshot },
     runId,
     conversationId,

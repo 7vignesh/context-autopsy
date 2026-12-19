@@ -234,6 +234,42 @@ describe("migration 4", () => {
 });
 
 describe("SqliteInvestigationStore", () => {
+  it("allows a per-run cap above six only with a recorded experimental protocol", () => {
+    const { store } = fresh();
+    store.begin(
+      investigation({
+        perRunRequestCap: 12,
+        protocol: { id: "p11-controlled", version: "p11-controlled-v1" },
+      }),
+      candidates,
+      conditions,
+      runs,
+    );
+    const got = store.get(ID)!;
+    expect(got.perRunRequestCap).toBe(12);
+    expect(got.protocol).toEqual({ id: "p11-controlled", version: "p11-controlled-v1" });
+    expect(() =>
+      store.begin(
+        investigation({ investigationId: "inv_2", perRunRequestCap: 12 }),
+        candidates,
+        conditions,
+        runs,
+      ),
+    ).toThrow(/requires a recorded experimental protocol/);
+    expect(() =>
+      store.begin(
+        investigation({
+          investigationId: "inv_3",
+          perRunRequestCap: 13,
+          protocol: { id: "p11-controlled", version: "p11-controlled-v1" },
+        }),
+        candidates,
+        conditions,
+        runs,
+      ),
+    ).toThrow();
+  });
+
   it("writes the plan, candidates, conditions and planned runs together and reads them back", () => {
     const { store } = fresh();
     store.begin(investigation(), candidates, conditions, runs);

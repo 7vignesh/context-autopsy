@@ -269,7 +269,10 @@ P11C is a separate, experimental-only single-baseline **feasibility pilot** unde
 `p11-feasibility-v1` (maximum 12 requests, unchanged fixture/task/original baseline context/model
 and hardened verifier, own isolated database). It is predeclared in
 [FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md) and does not alter the P11/P11B
-configurations, database or INCONCLUSIVE verdicts.
+configurations, database or INCONCLUSIVE verdicts. P11D is a separate controlled investigation
+under `p11-controlled-v1` using the P11C conclusive FAIL as its historical source; it is
+predeclared in [FOSSEL-CONTROLLED-INVESTIGATION.md](FOSSEL-CONTROLLED-INVESTIGATION.md) and does
+not alter earlier experiments.
 
 ## Existing live evidence
 

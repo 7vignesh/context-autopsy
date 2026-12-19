@@ -77,6 +77,8 @@ export interface NewInvestigation {
   /** Ranking summary: insufficiency, ambiguity and notice. Local only. */
   readonly candidates: unknown;
   readonly traceId: string | undefined;
+  /** Present only for an explicitly recorded experimental protocol. */
+  readonly protocol?: { readonly id: string; readonly version: string } | undefined;
 }
 
 export interface NewCandidate {
@@ -249,6 +251,17 @@ const parse = (value: unknown): unknown =>
   value === null || value === undefined ? undefined : JSON.parse(String(value));
 const hashOf = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+function parseProtocol(value: unknown): { id: string; version: string } | undefined {
+  const parsed = parse(value);
+  if (parsed === undefined) return undefined;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    bad("The stored investigation protocol is not valid");
+  const record = parsed as Record<string, unknown>;
+  if (typeof record["id"] !== "string" || typeof record["version"] !== "string")
+    bad("The stored investigation protocol is not valid");
+  return { id: record["id"], version: record["version"] };
+}
+
 function checkInt(value: number | undefined, what: string): void {
   if (value !== undefined && (!Number.isSafeInteger(value) || value < 0))
     bad(`${what} must be a non-negative whole number`);
@@ -296,6 +309,17 @@ export class SqliteInvestigationStore {
     now: Date = new Date(),
   ): void {
     if (!ID.test(investigation.investigationId)) bad("Invalid investigation ID");
+    if (investigation.protocol !== undefined) {
+      if (typeof investigation.protocol.id !== "string" || !ID.test(investigation.protocol.id))
+        bad("Invalid investigation protocol ID");
+      if (
+        typeof investigation.protocol.version !== "string" ||
+        !ID.test(investigation.protocol.version)
+      )
+        bad("Invalid investigation protocol version");
+    }
+    if (investigation.perRunRequestCap > 6 && investigation.protocol === undefined)
+      bad("A per-run request cap above six requires a recorded experimental protocol");
     const at = now.toISOString();
     const known = new Set(conditions.map((c) => c.conditionId));
     for (const run of runs)
@@ -312,8 +336,8 @@ export class SqliteInvestigationStore {
            source_payload_hash, scenario_id, scenario_hash, fixture_hash, task_hash, source_provider, source_model,
            source_mode, verifier_version, source_result, diagnostic, target_json, budgets_json, comparable,
            comparability_json, seed, repetitions, per_run_request_cap, max_total_requests, planned_runs, funded_runs,
-           candidates_json, state, trace_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
+           candidates_json, state, trace_id, protocol_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
         [
           investigation.investigationId,
           INVESTIGATION_SCHEMA_VERSION,
@@ -344,6 +368,9 @@ export class SqliteInvestigationStore {
             ? undefined
             : json(investigation.candidates, "candidates"),
           investigation.traceId,
+          investigation.protocol === undefined
+            ? undefined
+            : json(investigation.protocol, "protocol"),
           at,
           at,
         ],
@@ -677,6 +704,7 @@ export class SqliteInvestigationStore {
       fundedRuns: Number(row["funded_runs"]),
       candidates: parse(row["candidates_json"]),
       traceId: str(row["trace_id"]),
+      protocol: parseProtocol(row["protocol_json"]),
       state: row["state"] as StoredInvestigationState,
       baselineFidelity: str(row["baseline_fidelity"]) as StoredCheck | undefined,
       matchedSettings: str(row["matched_settings"]) as StoredCheck | undefined,

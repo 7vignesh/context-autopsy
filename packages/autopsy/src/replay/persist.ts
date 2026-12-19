@@ -71,7 +71,10 @@ function runUpdate(run: InvestigationRun): RunUpdate {
  * every state change is written as it happens, and the report is stored with the final state.
  * Storage errors propagate to the runner, which stops and reports them as persistence failures.
  */
-export function createStoreSink(store: SqliteInvestigationStore): InvestigationSink {
+export function createStoreSink(
+  store: SqliteInvestigationStore,
+  options: { readonly protocol?: { readonly id: string; readonly version: string } } = {},
+): InvestigationSink {
   return {
     started: (info) => {
       const { plan, source, target } = info;
@@ -114,6 +117,7 @@ export function createStoreSink(store: SqliteInvestigationStore): InvestigationS
                 notice: info.candidates.notice,
               },
         traceId: info.traceId,
+        ...(options.protocol !== undefined ? { protocol: options.protocol } : {}),
       };
       const conditions: NewCondition[] = plan.conditions.map((c, ordinal) => ({
         conditionId: c.id,

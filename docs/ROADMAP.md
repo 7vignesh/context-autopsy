@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P11C Fossel feasibility pilot (experimental-only `p11-feasibility-v1`).** P0 to P10 are complete and merged; P11A/P11B remain recorded and unaltered; the DEV article has not been published.
+Current milestone: **P11D Fossel controlled counterfactual investigation (experimental-only `p11-controlled-v1`).** P0 to P10 are complete and merged; P11A/P11B/P11C remain recorded and unaltered; the DEV article has not been published.
 
 ## Dependency overview
 
@@ -186,3 +186,15 @@ Acceptance:
 - Validate offline (ceiling, pacing, cancellation, provenance, regression compatibility), record protocol/fingerprints before live execution, obtain green CI, then execute exactly one live baseline pilot and report; stop after reporting whether PASS, FAIL or INCONCLUSIVE.
 
 Status (predeclared before live execution): protocol/config generated in `experiments/fossel-feasibility/config.json` (SHA-256 `9edd4ad74558deb5971151248d722c3ab0d2b36f23a234c9719d96168ff06187`); offline tests and dry run pass; historical P11/P11B config, scenarios, verifier rules, database and verdicts are unchanged. The live baseline pilot has not been executed at this declaration point. See [FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md).
+
+## P11D: Fossel controlled counterfactual investigation (experimental-only protocol)
+
+Depends on: P11C conclusive FAIL source. Preserves all earlier experiments, databases, configurations and INCONCLUSIVE verdicts.
+
+Acceptance:
+
+- Use the completed P11C pilot as historical source (read-only; never a baseline repetition); baseline original context, intervention remove `mem-h01@1`, negative control remove `mem-h05@1`, five fresh repetitions per condition, original frozen balanced schedule and intervention definitions.
+- Matched settings: gemini-3.1-flash-lite, 12 requests/run, 20 tools, 200,000 tokens, 2,048 output, 150,000 ms timeout, 7,500 ms global pacing, zero retries/no fallback/no billing/no operator write scope, combined maximum 180 requests; separate investigation database preserving pilot DB.
+- Verify effective settings and source fidelity before execution; commit protocol/fingerprints and obtain green CI for implementation changes; execute one investigation only; stop after final report; no further live experimentation authorized; no merge/dashboard/submission-article changes.
+
+Status (predeclared before live execution): protocol `p11-controlled` / `p11-controlled-v1` config in `experiments/fossel-controlled/config.json` (SHA-256 `266699ee691467ec83ca43e81acbad45730a678bcf98bbda716b13af19067b53`); migration 9 records the experimental protocol and permits a 12-request per-run cap only for recorded experimental investigations; offline tests and dry run pass; source fingerprint/identity verified; live investigation not yet executed at declaration. See [FOSSEL-CONTROLLED-INVESTIGATION.md](FOSSEL-CONTROLLED-INVESTIGATION.md).

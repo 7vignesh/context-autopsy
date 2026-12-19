@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { InterventionSpec } from "@context-autopsy/context";
+import { experimentalProtocolBudgets } from "../lab/budgets.js";
+import type { ExperimentalProtocolBudget } from "../lab/budgets.js";
 import { ReplayError } from "./source.js";
 
 /** The hard limits of one live run. Never raised by an investigation. */
@@ -26,6 +28,11 @@ export interface PlanInput {
   readonly maxTotalRequests: number;
   /** Accept a cap that cannot fund every planned run. The schedule is cut at the cap. */
   readonly allowPartial?: boolean;
+  /**
+   * Experimental-only protocol: allows its validated per-run cap (up to the protocol maximum)
+   * instead of the historical six-request ceiling. Omitted for all historical plans.
+   */
+  readonly experimentalProtocolBudget?: ExperimentalProtocolBudget;
 }
 
 export interface PlannedRun {
@@ -79,7 +86,11 @@ export function planInvestigation(input: PlanInput): InvestigationPlan {
       bad(`${name} must be a whole number from ${min} to ${max}`);
   };
   int(input.repetitions, "repetitions", 1, MAX_REPETITIONS);
-  int(input.perRunRequestCap, "per-run request cap", 1, MAX_RUN_REQUESTS);
+  const maxPerRun =
+    input.experimentalProtocolBudget === undefined
+      ? MAX_RUN_REQUESTS
+      : experimentalProtocolBudgets(input.experimentalProtocolBudget).maxModelCalls;
+  int(input.perRunRequestCap, "per-run request cap", 1, maxPerRun);
   int(input.maxTotalRequests, "total request cap", 1, Number.MAX_SAFE_INTEGER);
   if (input.conditions.length < 2) bad("An investigation needs a baseline and one intervention");
   if (input.conditions.length > MAX_CONDITIONS) bad(`At most ${MAX_CONDITIONS} conditions`);

@@ -38,8 +38,10 @@
     "lab:inspect": "tsx scripts/lab-inspect.ts",
     "lab:case-study": "tsx scripts/lab-case-study.ts",
     "lab:feasibility": "tsx scripts/lab-feasibility.ts",
+    "lab:controlled": "tsx scripts/lab-controlled.ts",
     "case-study:build": "tsx scripts/case-study-build.ts",
     "feasibility:build": "tsx scripts/case-study-feasibility-build.ts",
+    "controlled:build": "tsx scripts/case-study-controlled-build.ts",
     "build:web:static": "tsx scripts/build-web-static.ts"
   },
   "devDependencies": {

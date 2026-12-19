@@ -50,11 +50,22 @@ export function effectiveBudgets(scenario: Budgets, caps: BudgetCaps = {}): Budg
  */
 export const FEASIBILITY_PROTOCOL_ID = "p11-feasibility";
 export const FEASIBILITY_PROTOCOL_VERSION = "p11-feasibility-v1";
+export const CONTROLLED_PROTOCOL_ID = "p11-controlled";
+export const CONTROLLED_PROTOCOL_VERSION = "p11-controlled-v1";
 export const FEASIBILITY_MAX_MODEL_CALLS = 12;
 
+export type ExperimentalProtocolId = typeof FEASIBILITY_PROTOCOL_ID | typeof CONTROLLED_PROTOCOL_ID;
+export type ExperimentalProtocolVersion =
+  typeof FEASIBILITY_PROTOCOL_VERSION | typeof CONTROLLED_PROTOCOL_VERSION;
+
+const PROTOCOL_VERSIONS: Readonly<Record<ExperimentalProtocolId, ExperimentalProtocolVersion>> = {
+  [FEASIBILITY_PROTOCOL_ID]: FEASIBILITY_PROTOCOL_VERSION,
+  [CONTROLLED_PROTOCOL_ID]: CONTROLLED_PROTOCOL_VERSION,
+};
+
 export interface ExperimentalProtocolBudget {
-  readonly protocolId: typeof FEASIBILITY_PROTOCOL_ID;
-  readonly protocolVersion: typeof FEASIBILITY_PROTOCOL_VERSION;
+  readonly protocolId: ExperimentalProtocolId;
+  readonly protocolVersion: ExperimentalProtocolVersion;
   readonly budgets: Budgets;
 }
 
@@ -73,8 +84,8 @@ const EXPERIMENTAL_LIMITS: Readonly<Record<keyof Budgets, number>> = {
  */
 export function experimentalProtocolBudgets(policy: ExperimentalProtocolBudget): Budgets {
   if (
-    policy.protocolId !== FEASIBILITY_PROTOCOL_ID ||
-    policy.protocolVersion !== FEASIBILITY_PROTOCOL_VERSION
+    !Object.hasOwn(PROTOCOL_VERSIONS, policy.protocolId) ||
+    PROTOCOL_VERSIONS[policy.protocolId] !== policy.protocolVersion
   ) {
     throw new ScenarioError("invalid", "Unknown experimental budget protocol");
   }

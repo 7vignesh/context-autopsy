@@ -9,7 +9,10 @@ import type {
   Telemetry,
 } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
+import { MAX_RUN_REQUESTS } from "./plan.js";
 import type { ConditionSpec, InvestigationPlan, PlannedRun } from "./plan.js";
+import { experimentalProtocolBudgets } from "../lab/budgets.js";
+import type { ExperimentalProtocolBudget } from "../lab/budgets.js";
 import { runReplay } from "./replay-run.js";
 import { ReplayError, compareWithSource, sameBudgets, scopedReplayReason } from "./source.js";
 import type { Comparability, HistoricalSource, ReplayTarget } from "./source.js";
@@ -147,6 +150,8 @@ export interface InvestigationOptions {
    * source run). Omitted: no pacing.
    */
   readonly pacing?: RequestPacer;
+  /** Experimental-only budget protocol; omitted for all historical investigations. */
+  readonly experimentalProtocolBudget?: ExperimentalProtocolBudget;
 }
 
 export type InvestigationState = "completed" | "partial" | "cancelled";
@@ -429,6 +434,24 @@ export async function executeInvestigation(
   const { plan, source, target } = options;
   if (source.writeScope !== undefined)
     throw new ReplayError("incompatible", scopedReplayReason(source.writeScope));
+  if (plan.perRunRequestCap > MAX_RUN_REQUESTS && options.experimentalProtocolBudget === undefined)
+    throw new ReplayError(
+      "invalid_input",
+      "A per-run cap above six requires an explicit experimental protocol",
+    );
+  if (options.experimentalProtocolBudget !== undefined) {
+    const protocol = experimentalProtocolBudgets(options.experimentalProtocolBudget);
+    if (!sameBudgets(protocol, target.budgets))
+      throw new ReplayError(
+        "incompatible",
+        "The experimental protocol budgets do not match the investigation target budgets",
+      );
+    if (plan.perRunRequestCap > protocol.maxModelCalls)
+      throw new ReplayError(
+        "invalid_input",
+        "The per-run request cap exceeds the experimental protocol budget",
+      );
+  }
   if (plan.perRunRequestCap !== target.budgets.maxModelCalls)
     throw new ReplayError(
       "invalid_input",
@@ -560,6 +583,9 @@ export async function executeInvestigation(
             ...(options.signal !== undefined ? { signal: options.signal } : {}),
             ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
             ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
+            ...(options.experimentalProtocolBudget !== undefined
+              ? { experimentalProtocolBudget: options.experimentalProtocolBudget }
+              : {}),
           });
           const agent = replay.run.agent;
           const used = agent.requests.filter((r) => r.attempted).length;

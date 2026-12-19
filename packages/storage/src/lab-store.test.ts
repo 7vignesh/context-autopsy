@@ -213,7 +213,7 @@ describe("SqliteLabStore", () => {
     readOnly.close();
 
     const migrated = track(Db.open({ path }));
-    expect(migrated.schemaVersion()).toBe(8);
+    expect(migrated.schemaVersion()).toBe(9);
     const legacy = new SqliteLabStore(migrated).getExecution("exe_legacy");
     expect(legacy?.writeScope).toBeUndefined();
     expect(legacy?.pacingWaitMs).toBeUndefined();

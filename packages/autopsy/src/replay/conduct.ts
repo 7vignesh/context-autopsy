@@ -3,6 +3,7 @@ import type { AgentModel, RequestPacer } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
 import type { Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
+import type { ExperimentalProtocolBudget } from "../lab/budgets.js";
 import { executeInvestigation, removalConditions } from "./investigation.js";
 import type { InvestigationResult, InvestigationSink } from "./investigation.js";
 import { planInvestigation } from "./plan.js";
@@ -38,6 +39,8 @@ export interface ConductOptions {
   readonly investigationId?: string;
   /** Optional pacer shared by every replay; the caller may share it with the source run too. */
   readonly pacing?: RequestPacer;
+  /** Experimental-only budget protocol; omitted for all historical investigations. */
+  readonly experimentalProtocolBudget?: ExperimentalProtocolBudget;
 }
 
 /**
@@ -105,6 +108,9 @@ export async function conductInvestigation(options: ConductOptions): Promise<Inv
       perRunRequestCap: options.target.budgets.maxModelCalls,
       maxTotalRequests: options.maxTotalRequests,
       ...(options.allowPartial !== undefined ? { allowPartial: options.allowPartial } : {}),
+      ...(options.experimentalProtocolBudget !== undefined
+        ? { experimentalProtocolBudget: options.experimentalProtocolBudget }
+        : {}),
     });
     return executeInvestigation(
       {
@@ -124,6 +130,9 @@ export async function conductInvestigation(options: ConductOptions): Promise<Inv
         ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
         ...(options.sink !== undefined ? { sink: options.sink } : {}),
         ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
+        ...(options.experimentalProtocolBudget !== undefined
+          ? { experimentalProtocolBudget: options.experimentalProtocolBudget }
+          : {}),
       },
       handle,
       handle.traceId,

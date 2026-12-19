@@ -4,6 +4,11 @@ export interface Migration {
   readonly version: number;
   readonly name: string;
   readonly sql: string;
+  /**
+   * For a migration that rebuilds a parent table referenced by foreign keys. Foreign keys are
+   * disabled by the runner around the migration transaction and verified before it commits.
+   */
+  readonly disableForeignKeys?: boolean;
 }
 
 /**
@@ -479,6 +484,87 @@ ALTER TABLE lab_executions ADD COLUMN pacing_wait_ms INTEGER CHECK (pacing_wait_
 ALTER TABLE lab_executions ADD COLUMN model_call_ms INTEGER CHECK (model_call_ms IS NULL OR model_call_ms >= 0);
 ALTER TABLE investigation_runs ADD COLUMN pacing_wait_ms INTEGER CHECK (pacing_wait_ms IS NULL OR pacing_wait_ms >= 0);
 ALTER TABLE investigation_runs ADD COLUMN model_call_ms INTEGER CHECK (model_call_ms IS NULL OR model_call_ms >= 0);
+`,
+  },
+  {
+    version: 9,
+    name: "experimental-protocol-investigations",
+    disableForeignKeys: true,
+    sql: `
+-- Only an investigation that records an explicit experimental protocol may use more than six
+-- model requests in one run (up to the protocol maximum of 12). Historical investigations keep
+-- the six-request constraint. Child tables reference investigations by name and are preserved.
+CREATE TABLE investigations_v9 (
+  investigation_id TEXT PRIMARY KEY,
+  schema_version INTEGER NOT NULL,
+  source_run_id TEXT NOT NULL REFERENCES agent_runs(run_id),
+  source_snapshot_id TEXT NOT NULL REFERENCES assembly_snapshots(snapshot_id),
+  source_payload_hash TEXT,
+  scenario_id TEXT NOT NULL,
+  scenario_hash TEXT NOT NULL,
+  fixture_hash TEXT NOT NULL,
+  task_hash TEXT NOT NULL,
+  source_provider TEXT NOT NULL,
+  source_model TEXT NOT NULL,
+  source_mode TEXT NOT NULL CHECK (source_mode IN ('simulated','live')),
+  verifier_version TEXT NOT NULL,
+  source_result TEXT NOT NULL CHECK (source_result IN ('PASS','FAIL','INCONCLUSIVE')),
+  diagnostic INTEGER NOT NULL CHECK (diagnostic IN (0, 1)),
+  target_json TEXT NOT NULL,
+  budgets_json TEXT NOT NULL,
+  comparable INTEGER NOT NULL CHECK (comparable IN (0, 1)),
+  comparability_json TEXT NOT NULL,
+  seed TEXT NOT NULL,
+  repetitions INTEGER NOT NULL CHECK (repetitions >= 1),
+  per_run_request_cap INTEGER NOT NULL,
+  max_total_requests INTEGER NOT NULL CHECK (max_total_requests >= 1),
+  planned_runs INTEGER NOT NULL CHECK (planned_runs >= 1),
+  funded_runs INTEGER NOT NULL CHECK (funded_runs >= 0),
+  candidates_json TEXT,
+  state TEXT NOT NULL CHECK (state IN ('running','completed','partial','cancelled','abandoned')),
+  baseline_fidelity TEXT CHECK (baseline_fidelity IN ('passed','failed','not_evaluated')),
+  matched_settings TEXT CHECK (matched_settings IN ('passed','failed','not_evaluated')),
+  requests_observed INTEGER NOT NULL DEFAULT 0 CHECK (requests_observed >= 0),
+  requests_reserved INTEGER NOT NULL DEFAULT 0 CHECK (requests_reserved >= 0),
+  trace_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT,
+  protocol_json TEXT,
+  CHECK (
+    per_run_request_cap BETWEEN 1 AND 6 OR
+    (protocol_json IS NOT NULL AND per_run_request_cap BETWEEN 1 AND 12)
+  )
+) STRICT;
+INSERT INTO investigations_v9 (
+  investigation_id, schema_version, source_run_id, source_snapshot_id, source_payload_hash,
+  scenario_id, scenario_hash, fixture_hash, task_hash, source_provider, source_model, source_mode,
+  verifier_version, source_result, diagnostic, target_json, budgets_json, comparable,
+  comparability_json, seed, repetitions, per_run_request_cap, max_total_requests, planned_runs,
+  funded_runs, candidates_json, state, baseline_fidelity, matched_settings, requests_observed,
+  requests_reserved, trace_id, created_at, updated_at, finished_at, protocol_json
+)
+SELECT
+  investigation_id, schema_version, source_run_id, source_snapshot_id, source_payload_hash,
+  scenario_id, scenario_hash, fixture_hash, task_hash, source_provider, source_model, source_mode,
+  verifier_version, source_result, diagnostic, target_json, budgets_json, comparable,
+  comparability_json, seed, repetitions, per_run_request_cap, max_total_requests, planned_runs,
+  funded_runs, candidates_json, state, baseline_fidelity, matched_settings, requests_observed,
+  requests_reserved, trace_id, created_at, updated_at, finished_at, NULL
+FROM investigations;
+DROP TRIGGER investigation_runs_not_source;
+DROP TABLE investigations;
+ALTER TABLE investigations_v9 RENAME TO investigations;
+CREATE INDEX idx_investigations_state ON investigations(state);
+CREATE INDEX idx_investigations_source ON investigations(source_run_id);
+CREATE TRIGGER investigations_terminal BEFORE UPDATE ON investigations
+WHEN OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'a finished investigation is immutable'); END;
+CREATE TRIGGER investigations_no_delete BEFORE DELETE ON investigations
+BEGIN SELECT RAISE(ABORT, 'investigations are never deleted'); END;
+CREATE TRIGGER investigation_runs_not_source BEFORE UPDATE ON investigation_runs
+WHEN NEW.replay_run_id IS NOT NULL AND NEW.replay_run_id = (SELECT source_run_id FROM investigations WHERE investigation_id = NEW.investigation_id)
+BEGIN SELECT RAISE(ABORT, 'the source run cannot be a replay run'); END;
 `,
   },
 ];
