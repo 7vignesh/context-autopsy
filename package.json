@@ -33,7 +33,8 @@
     "test:web": "pnpm fixture:web && pnpm --filter @context-autopsy/web test:e2e",
     "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
     "fixture:web": "tsx scripts/dashboard-fixture.ts simulated && tsx scripts/dashboard-fixture.ts live",
-    "lab:inspect": "tsx scripts/lab-inspect.ts"
+    "lab:inspect": "tsx scripts/lab-inspect.ts",
+    "build:web:static": "tsx scripts/build-web-static.ts"
   },
   "devDependencies": {
     "@context-autopsy/agent": "workspace:*",

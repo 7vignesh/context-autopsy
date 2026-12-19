@@ -30,6 +30,18 @@ describe("dashboard data source mode", () => {
     }
   });
 
+  it("a static export is always a public demo, whatever the environment says", () => {
+    const env = {
+      NEXT_STATIC_EXPORT: "1",
+      CONTEXT_AUTOPSY_MODE: "local",
+      CONTEXT_AUTOPSY_DB: "/tmp/private.db",
+      CONTEXT_AUTOPSY_DEMO_DATASET: "other.json",
+    };
+    expect(isPublicDemo(env)).toBe(true);
+    expect(sourceMode(env)).toBe("demo");
+    expect(demoDatasetOverride(env)).toBeUndefined();
+  });
+
   it("ignores a dataset path override in a public demo, and keeps it for development", () => {
     expect(demoDatasetOverride({})).toBeUndefined();
     expect(demoDatasetOverride({ CONTEXT_AUTOPSY_DEMO_DATASET: "" })).toBeUndefined();

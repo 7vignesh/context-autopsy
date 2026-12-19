@@ -7,3 +7,5 @@ benchmarks/results
 benchmarks/fixtures
 benchmarks/scenarios
 benchmarks/configs
+
+apps/web/out

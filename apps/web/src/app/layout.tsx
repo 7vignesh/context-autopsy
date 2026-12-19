@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { getDataSource } from "@/lib/data/index.js";
+import { isStaticExport } from "@/lib/static-export";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,10 +16,10 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { colorScheme: "dark", themeColor: "#0e0e10" };
 
-// The data source depends on the server's environment, so pages are rendered per request.
-export const dynamic = "force-dynamic";
-
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  // The server build reads its data source per request so local mode reflects the database then.
+  // A static GitHub Pages export is generated once from the committed public-demo dataset.
+  if (!isStaticExport(process.env)) await connection();
   const source = await getDataSource();
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>

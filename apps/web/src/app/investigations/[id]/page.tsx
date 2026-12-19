@@ -12,6 +12,12 @@ import { getDataSource } from "@/lib/data/index.js";
 
 const ID = /^inv_[0-9a-f-]{36}$/;
 
+/** Every investigation in the dataset is rendered as its own static page in a static export. */
+export async function generateStaticParams(): Promise<{ id: string }[]> {
+  const rows = await (await getDataSource()).list();
+  return rows.ok ? rows.value.map((row) => ({ id: row.id })) : [];
+}
+
 export async function generateMetadata({
   params,
 }: {
