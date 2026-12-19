@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P9 complete.** P0 to P9 are complete and merged; P10 has not started.
+Current milestone: **P10 submission preparation.** P0 to P9 are complete and merged; the DEV article has not been published.
 
 ## Dependency overview
 
@@ -79,7 +79,7 @@ Acceptance:
 
 Depends on: P4.
 
-Status: implemented in pull request 5, pending review. Delivered:
+Status: implemented and merged. Delivered:
 
 - Tool execution history, persisted and bounded (migration 3).
 - Historical replay from a recorded, hash-checked snapshot (`fixedContext`), with remove, replace and add interventions and fresh baselines.
@@ -88,7 +88,7 @@ Status: implemented in pull request 5, pending review. Delivered:
 - Investigation traces in Sentry, with allowlisted attributes only.
 - `pnpm demo:autopsy` (offline, SIMULATED) and `pnpm lab:replay` (dry run by default; live needs explicit confirmation).
 
-Not done, by design: no live replay has been run, so there is no measured attribution accuracy. That belongs to P7.
+Not done at P5: no live replay had been run, and no measured attribution accuracy exists. One bounded live investigation was later executed in P9B (partial, insufficient evidence; see docs/LIVE-VALIDATION.md).
 
 Acceptance:
 
@@ -100,7 +100,7 @@ Acceptance:
 
 Depends on: P5.
 
-Status: implemented in pull request 6, pending review. Delivered: a typed guard interface with NoGuard, BasicGuard and EnhancedGuard; a versioned, validated policy with a configuration hash; guards applied after assembly without backfill and with byte-identical no-op payloads; evidence-aware protection from stored P5 investigations with intervention-specific, corrected, repeated and integrity-checked evidence; a deterministic advisory remediation engine; guard persistence (migration 6); guard spans and allowlisted attributes in Sentry; `pnpm demo:guards`.
+Status: implemented and merged. Delivered: a typed guard interface with NoGuard, BasicGuard and EnhancedGuard; a versioned, validated policy with a configuration hash; guards applied after assembly without backfill and with byte-identical no-op payloads; evidence-aware protection from stored P5 investigations with intervention-specific, corrected, repeated and integrity-checked evidence; a deterministic advisory remediation engine; guard persistence (migration 6); guard spans and allowlisted attributes in Sentry; `pnpm demo:guards`.
 
 Not done, by design: no real-model evaluation of any guard, so no measured accuracy, false-positive rate or benefit. That is P7.
 Acceptance:
@@ -145,7 +145,7 @@ Acceptance:
 - Documented local install and run. Any deployment is optional and documented.
 - Dependency audit completed, and findings recorded.
 
-Status: P9A merged (pull request 9): security review, control-to-test matrix and dependency audit in `docs/SECURITY-REVIEW.md`; complete-pipeline integration test in `tests/pipeline-integration.test.ts` (CI on Ubuntu and Windows); public-demo deployment guide in `docs/DEPLOYMENT.md`. P9B executed the predeclared live experiment once after explicit approval: one source run (`stale-api-version`, verified FAIL) and one live investigation (`baseline` vs removing `mem-a01@1`, three repetitions per condition), which is **partial** because it stopped on provider `quota_exhausted`. Actual use was 34 of the approved 42 model requests; result is **insufficient evidence** (baseline and removal both 0/2 conclusive passes; semantic effect +0.0 pp [-65.8, +65.8]) and no conclusion is drawn. Sanitized results, trace IDs and limitations are in `docs/LIVE-VALIDATION.md`; the SIMULATED benchmark and all scenario, verifier, budget and seed definitions are unchanged. P9B was merged as pull request 10 after CI on Ubuntu and Windows, and the maintainer confirmed Sentry ingestion of both live traces (source 16 spans; investigation 75 spans, 10 logs, 20 metrics, 28.28 s root duration). P9C (pull request 11, merged) published the read-only public demo on GitHub Pages at https://7vignesh.github.io/context-autopsy/ as a server-free static export of the committed SIMULATED dataset (`pnpm build:web:static`, `.github/workflows/pages.yml`, base path `/context-autopsy`); the Pages workflow succeeded, and live smoke checks confirmed the featured redirect, investigation list and filters, benchmarks, guard analysis, the 404 fallback and desktop/mobile layouts with no console errors. The dynamic server and the local developer workflow are unchanged. P10 has not started.
+Status: P9A merged (pull request 9): security review, control-to-test matrix and dependency audit in `docs/SECURITY-REVIEW.md`; complete-pipeline integration test in `tests/pipeline-integration.test.ts` (CI on Ubuntu and Windows); public-demo deployment guide in `docs/DEPLOYMENT.md`. P9B executed the predeclared live experiment once after explicit approval: one source run (`stale-api-version`, verified FAIL) and one live investigation (`baseline` vs removing `mem-a01@1`, three repetitions per condition), which is **partial** because it stopped on provider `quota_exhausted`. Actual use was 34 of the approved 42 model requests; result is **insufficient evidence** (baseline and removal both 0/2 conclusive passes; semantic effect +0.0 pp [-65.8, +65.8]) and no conclusion is drawn. Sanitized results, trace IDs and limitations are in `docs/LIVE-VALIDATION.md`; the SIMULATED benchmark and all scenario, verifier, budget and seed definitions are unchanged. P9B was merged as pull request 10 after CI on Ubuntu and Windows, and the maintainer confirmed Sentry ingestion of both live traces (source 16 spans; investigation 75 spans, 10 logs, 20 metrics, 28.28 s root duration). P9C (pull request 11, merged) published the read-only public demo on GitHub Pages at https://7vignesh.github.io/context-autopsy/ as a server-free static export of the committed SIMULATED dataset (`pnpm build:web:static`, `.github/workflows/pages.yml`, base path `/context-autopsy`); the Pages workflow succeeded, and live smoke checks confirmed the featured redirect, investigation list and filters, benchmarks, guard analysis, the 404 fallback and desktop/mobile layouts with no console errors. The dynamic server and the local developer workflow are unchanged. P10 submission materials are prepared in docs/submission/ (DEV article draft, demo script, screenshot checklist); the DEV article is not published and no recording is attached.
 
 ## P10: Demo, documentation and hackathon submission
 
@@ -156,3 +156,5 @@ Acceptance:
 - Demo script and recording based on real, reproducible runs.
 - Documentation and README match the final implementation, including limitations.
 - Submission materials reference actual results and the Sentry traces.
+
+Status: submission package prepared in docs/submission/: dev-article.md (draft, not published), demo-script.md (90–120 s script; recording not attached) and screenshot-checklist.md (existing dashboard captures plus Sentry captures still to be taken by the maintainer). README updated with the public demo, reproducible commands, evidence and limitations. All submission links verified; no benchmark results, scenarios, verifiers, seeds or live traces were changed. The DEV article must not be published until the maintainer attaches the Sentry screenshots and reviews the draft.

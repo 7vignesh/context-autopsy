@@ -1,6 +1,6 @@
 # Security Model
 
-Status: implemented through P9A, with one review per control area. The controls below are in place for storage (P3), workspace and tools (P2), telemetry (P1), laboratory (P4), replay (P5), guards (P6), benchmark (P7A) and the dashboard (P8), and the live commands isolate their databases (P9A). The P9A review, the control-to-test matrix and the dependency audit are in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
+Status: implemented through P9C, with one review per control area. The controls below are in place for storage (P3), workspace and tools (P2), telemetry (P1), laboratory (P4), replay (P5), guards (P6), benchmark (P7A) and the dashboard (P8), and the live commands isolate their databases (P9A). The P9A review, the control-to-test matrix and the dependency audit are in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
 
 ## Threat model
 

@@ -553,8 +553,9 @@ export function renderHeadline(results: BenchResults): string {
     ),
   );
   lines.push("");
+  const summaryPath = `benchmarks/results/${results.config.benchmarkId}/summary.md`;
   lines.push(
-    `Full tables: [\`benchmarks/results/${results.config.benchmarkId}/summary.md\`](benchmarks/results/${results.config.benchmarkId}/summary.md).`,
+    `Full tables: [\`${summaryPath}\`](https://github.com/7vignesh/context-autopsy/blob/main/${summaryPath}).`,
   );
   return lines.join("\n");
 }
