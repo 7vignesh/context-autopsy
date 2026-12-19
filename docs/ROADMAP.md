@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P9A, in review.** P0 to P8 are complete and merged.
+Current milestone: **P9B, in review.** P0 to P9A are complete and merged.
 
 ## Dependency overview
 
@@ -145,7 +145,7 @@ Acceptance:
 - Documented local install and run. Any deployment is optional and documented.
 - Dependency audit completed, and findings recorded.
 
-Status: P9A implemented and in review (pull request 9). Security review, control-to-test matrix and dependency audit in `docs/SECURITY-REVIEW.md`; complete-pipeline integration test in `tests/pipeline-integration.test.ts` (runs in CI on Ubuntu and Windows); public-demo deployment guide in `docs/DEPLOYMENT.md`; predeclared, unexecuted live-validation plan in `docs/LIVE-VALIDATION.md`. No live model request was made, nothing was deployed and the benchmark results are unchanged. P9B (live execution and any deployment) needs explicit approval.
+Status: P9A merged (pull request 9): security review, control-to-test matrix and dependency audit in `docs/SECURITY-REVIEW.md`; complete-pipeline integration test in `tests/pipeline-integration.test.ts` (CI on Ubuntu and Windows); public-demo deployment guide in `docs/DEPLOYMENT.md`. P9B executed the predeclared live experiment once after explicit approval: one source run (`stale-api-version`, verified FAIL) and one live investigation (`baseline` vs removing `mem-a01@1`, three repetitions per condition), which is **partial** because it stopped on provider `quota_exhausted`. Actual use was 34 of the approved 42 model requests; result is **insufficient evidence** (baseline and removal both 0/2 conclusive passes; semantic effect +0.0 pp [-65.8, +65.8]) and no conclusion is drawn. Sanitized results, trace IDs and limitations are in `docs/LIVE-VALIDATION.md`; the SIMULATED benchmark and all scenario, verifier, budget and seed definitions are unchanged. Nothing was deployed and P10 has not started.
 
 ## P10: Demo, documentation and hackathon submission
 
