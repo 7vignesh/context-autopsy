@@ -24,7 +24,7 @@ Open <https://7vignesh.github.io/context-autopsy/>. It lands on “Audit event n
 
 ![Context Autopsy featured investigation](https://raw.githubusercontent.com/7vignesh/context-autopsy/main/docs/screenshots/p8a/investigation-top-1280.png)
 
-The summary answers what failed, which context was suspicious and what changed when context changed. The source run is a verified failure while the agent reported success. Two memories disagree on the audit event name; removing one improved the simulated pass rate, the other made it worse. Everything shown is **SIMULATED**.
+The summary answers what failed, which context was suspicious and what changed when context changed. The source run is a verified failure while the agent reported success. Two memories disagree on the audit event name; removing one improved the simulated pass rate, the other made it worse. Everything is **SIMULATED**.
 
 ## Code
 
@@ -50,7 +50,7 @@ pnpm dev:web                 # local dashboard
 
 ## How I Traced My Agent with Sentry
 
-Sentry's Vercel AI SDK integration creates model and tool spans. One telemetry boundary (`packages/telemetry`) adds:
+Sentry's Vercel AI SDK integration creates model and tool spans. `packages/telemetry` adds:
 
 - **Agent run** (`context_autopsy.run`): run/conversation IDs, provider, model, tokens, verification result, failure class and stop reason.
 - **Retrieval and assembly**: counts, timings, payload size and opaque IDs; memory text, queries, hashes, projects and paths stay local.
@@ -86,13 +86,13 @@ The waterfall shows investigation → phases → replay → agent → model/tool
 
 The inconclusive removal run was an infrastructure error (`quota_exhausted`): excluded from the semantic rate. Every conclusive replay failed with `unrelated_change`. Against baseline: semantic +0.0 pp [−65.8, +65.8], operational +0.0 pp [−65.8, +56.1], assessment `insufficient_data`, evidence `insufficient_evidence`: “Not enough conclusive runs to compare. No conclusion is drawn.”
 
-Removing `mem-a01@1` is not shown to have fixed the failure, caused it or had no effect: the hypothesis was investigated but remained inconclusive. Two conclusive runs per side are below the minimum, the investigation is partial, and the source failure was an unrelated change. It used **34 of 42 approved requests** (6 source + 28 replay; ceiling 36); billed cost was **unmeasured**. It shows the bounded pipeline, verifier, replay, attribution and redacted tracing end to end.
+Removing `mem-a01@1` is not shown to have fixed the failure, caused it or had no effect: the hypothesis was investigated but remained inconclusive. Two conclusive runs per side are below the minimum, the investigation is partial, and the source failure was an unrelated change. It used **34 of 42 approved requests** (6 source + 28 replay; ceiling 36); billed cost was **unmeasured**. It shows the bounded pipeline, verifier, replay, attribution and tracing end to end.
 
 ### Trace-driven follow-up: write-scope enforcement (OFFLINE validation)
 
-The source trace failed on an unintended change to `src/index.ts`; the live hypothesis about `mem-a01@1` stayed inconclusive. Context Autopsy now accepts an optional **operator-defined file-write scope**, off by default; for this task the operator allows only `src/api.ts`. Reads still work, and `apply_patch` rejects any other path as `write_scope_denied` before touching disk, including an atomic multi-file batch.
+The source trace failed on an unintended change to `src/index.ts`; the live hypothesis about `mem-a01@1` stayed inconclusive. Context Autopsy now accepts an optional **operator-defined file-write scope**, off by default; here the operator allows only `src/api.ts`. `apply_patch` keeps its original single-file interface: reads still work, and an out-of-scope path is rejected as `write_scope_denied` before touching disk. Each single-file patch is all-or-nothing for its own edits; separate calls are not a transaction. The scope is stored locally and scoped runs are refused for replay rather than replayed unrestricted or labelled comparable.
 
-I validated this **OFFLINE with a scripted model**, same sealed scenario and unchanged verifier ([docs/FINAL-QA.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/FINAL-QA.md)). Unrestricted, the script edits both files and fails `only-target-changed` (7/8). With scope `src/api.ts`, the `src/index.ts` edit is rejected, the valid API change remains, and the verifier passes 8/8. An atomic batch with the unauthorized path changes no file and fails with missing function. The rejection appears in tool history and in an in-memory Sentry check as an error-status tool span plus a PASS verification span, with no paths, source or patch text. This **SIMULATED / OFFLINE** validation covers the mechanism only, not model behavior; no new live request was made, and the P9B insufficient-evidence conclusion is unchanged.
+I validated this **OFFLINE with a scripted model**, same sealed scenario and unchanged verifier ([docs/FINAL-QA.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/FINAL-QA.md)). Unrestricted, the script edits both files and fails `only-target-changed` (7/8). With scope `src/api.ts`, the `src/index.ts` edit is rejected, the valid API change remains, and the verifier passes 8/8. A failing single-file patch changes no file and fails with missing function. The rejection appears in tool history and an in-memory Sentry check as an error-status tool span plus a PASS verification span, with no paths, scope metadata, source or patch text. This **SIMULATED / OFFLINE** validation covers the mechanism only, not model behavior; no new live request was made, and the P9B insufficient-evidence conclusion is unchanged.
 
 ## Traces and Screenshots
 
@@ -104,13 +104,13 @@ I validated this **OFFLINE with a scripted model**, same sealed scenario and unc
 
 In the **SIMULATED** demo dataset, two memories contradict: `mem-u02@1` claims upper snake case event names, `dec-u01@1` claims lowercase dotted words. NoGuard and BasicGuard leave both. EnhancedGuard reads replay evidence: removing `mem-u02@1` improved the simulated verified outcome in two investigations (+40 pp, 95% interval 5.4 to 65.9), while removing `dec-u01@1` made it worse (−55 pp, −78.1 to −20.2). It excludes `mem-u02@1`, keeps `dec-u01@1`, uses 6 of 7 evidence records and shrinks the payload 21.2%.
 
-The remediation is advice, not an edit: “Review the memory… mark it as superseded with a new revision. The guard has not changed the memory.” It requires a person's approval; no memory was modified. This is simulated evidence, not a real-model result.
+The remediation is advice, not an edit: “Review the memory… mark it as superseded with a new revision. The guard has not changed the memory.” A person must approve it; no memory was modified. This is simulated evidence, not a real-model result.
 
 ![Guard analysis](https://raw.githubusercontent.com/7vignesh/context-autopsy/main/docs/screenshots/p8a/guard-analysis-1280.png)
 
 ### The offline benchmark
 
-The offline-v1.1 benchmark is a seeded random program, not a language model; every number below is **SIMULATED**. The generated headline:
+The offline-v1.1 benchmark is a seeded random program, not a language model; every number is **SIMULATED**. The generated headline:
 
 **SIMULATED.** `offline-v1.1`, configuration `1f573fa6bfe95f46`, 1440 of 1440 executions, 4.2 minutes. Seeded random model, not a language model. Not a real-world, cost or production result.
 

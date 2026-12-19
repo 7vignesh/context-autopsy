@@ -55,7 +55,9 @@ optional operator-defined file-write scope and an offline regression (`pnpm demo
 verifier with a scripted model. It shows the mechanism only: unrestricted, the scripted edit to
 `src/index.ts` is allowed and the verifier fails `only-target-changed` (7 of 8 checks); with the
 operator scope `src/api.ts`, that edit is rejected before writing and the verifier passes 8 of 8;
-an atomic two-file batch with one unauthorized path changes no file. This does not change the P9B
+a failing single-file patch changes no file and fails the verifier. The operator scope is recorded
+in local execution metadata, and a scoped run is explicitly refused for replay (it is never
+silently replayed as unrestricted or labelled comparable). This does not change the P9B
 experiment, its database or its **insufficient-evidence** conclusion, and no new live model request
 was made. A proposed bounded live confirmation (same scenario, provider and model; at most six
 requests; a separate isolated database) is documented in [FINAL-QA.md](FINAL-QA.md) and has not

@@ -136,22 +136,35 @@ were not modified.
   supplied by the operator through `AgentTaskOptions.writeScope`, `RunScenarioOptions.writeScope`
   or `lab:pilot --write-scope <path>` (repeatable); it is never derived from a scenario, verifier,
   model or retrieved text. Reads, listing and search remain available for the whole workspace.
-- **Atomic multi-file `apply_patch`**: the existing tool accepts either the original single-file
-  shape (`path`, `edits`, `newFileContent`) or an explicit `files` batch of 1–10 change objects.
-  Both use `Workspace.patchMany`, which validates every path, write-scope membership, duplicate,
-  match, size and limit in memory before writing any file; a failure writes nothing. A filesystem
-  write failure rolls back earlier writes in the same batch. Unauthorized paths fail with
-  `write_scope_denied` before any filesystem change. `Workspace.patch` delegates to the same path.
-- **Rejected operations are recorded**: the runner records a `write_scope_denied` tool call with
-  status `rejected` and error code in `toolHistory`; `InMemoryProvenanceStore` and SQLite provenance
-  persist the same row with sanitized summary fields. The run continues so the model can finish
-  without the disallowed write. The new `files` summary is an integer count only.
-- **Telemetry privacy unchanged**: allowlisted span attributes and redaction are unchanged. A
-  rejected call appears as an error-status `gen_ai.execute_tool` span and a rebuilt error event
-  (`WorkspaceError`, value `[redacted]`), never paths, source, patch arguments or scenario labels.
+- **Original single-file `apply_patch` interface preserved**: the multi-file `files` batch and its
+  rollback path were removed; the schema and tool description are back to the original
+  `path` + `edits`/`newFileContent` shape. Within one call, replacements are validated on an
+  in-memory copy and written once only if every replacement matches exactly once and all size and
+  limit checks pass. A failed replacement leaves the file unchanged. Separate tool calls are
+  separate operations, not a transaction: do not claim transaction-level atomicity across calls.
+- **Rejected operations are recorded**: when a scoped path is outside the scope it fails with
+  `write_scope_denied` before any filesystem access. The runner records the call with status
+  `rejected` and the error code in `toolHistory`; `InMemoryProvenanceStore` and SQLite provenance
+  persist the same row with sanitized summary fields (`path`, `edits`, `createsFile`). The run
+  continues so the model can finish without the disallowed write.
+- **Durable local scope metadata (migration 7)**: `lab_executions` has a nullable
+  `write_scope_json` column added as migration 7 (existing migrations 1–6 are unchanged and
+  checksum-pinned). Omitted scope and pre-migration rows are `NULL` and read back as `undefined`;
+  `[]` round-trips as an empty list. Historical databases remain readable both read-only without
+  the column and after migration. The metadata stays local and is never sent to Sentry.
+- **Replay integrity refusal**: `loadHistoricalSource` refuses a scoped source with
+  `ReplayError("incompatible")` and a clear reason; `compareWithSource` also reports it as
+  non-comparable, and `runReplay` / `executeInvestigation` refuse defensively. Both dry-run and
+  live `lab:replay` refuse rather than silently replaying a scoped run as unrestricted. Replaying
+  with a write scope is not implemented and was not added for this submission.
+- **Telemetry privacy unchanged**: allowlisted span attributes and redaction are unchanged; the
+  write scope is not a telemetry attribute. A rejected call appears as an error-status
+  `gen_ai.execute_tool` span and a rebuilt error event (`WorkspaceError`, value `[redacted]`),
+  never paths, source, patch arguments, scope metadata or scenario labels.
 - **Pilot plumbing**: `scripts/lab-pilot.ts` accepts repeatable `--write-scope`, validates entries
   with `validateRelativePath` before opening the database or making a model request, prints the
-  operator scope, and passes it through `runScenario`. The default remains unchanged.
+  operator scope, and passes it through `runScenario` into the stored execution metadata. The
+  default remains unchanged.
 
 ### Narrow offline regression demonstration (SIMULATED / OFFLINE)
 
@@ -160,18 +173,20 @@ and unchanged verifier (`1.0.0`), a person-written scripted model (not a real mo
 copies of the synthetic fixture, in-memory SQLite and no credentials/network/database file. It
 computes and prints every value from the actual runs; nothing is hardcoded in the output.
 
-| Case                                         | Operator scope   | Tool history / files changed                                                                                                   | Verifier checks before/after (unchanged verifier)                                                                                                                                                                 |
-| -------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Default workspace-wide writes             | none             | `read_file` ×2 success, `apply_patch` ×2 success; files `src/api.ts`, `src/index.ts`                                           | **FAIL — 7 passed, 1 failed**: `only-target-changed` failed (`expected "only src/api.ts may change"`, `observed "changed src/index.ts"`, category `unrelated_change`); the seven order checks passed.             |
-| 2. Same script with opt-in write scope       | `["src/api.ts"]` | reads success (including `src/index.ts`); API patch success; index patch **rejected** `write_scope_denied`; files `src/api.ts` | **PASS — 8 passed, 0 failed**: all eight checks pass, including `only-target-changed` (`observed "no other file changed"`) and all seven order checks.                                                            |
-| 3. One atomic multi-file `apply_patch` batch | `["src/api.ts"]` | reads success; batch **rejected** `write_scope_denied` (`files=2`, `edits=2`); files changed: none                             | **FAIL — 2 passed, 1 failed**: `orders-url.exists` failed (`observed "not found or not exported"`, category `missing_function`); `only-target-changed` and `target-parses` passed. No partial API write occurred. |
+| Case                                                   | Operator scope   | Tool history / files changed                                                                                                   | Verifier checks before/after (unchanged verifier)                                                                                                                                                                    |
+| ------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Default workspace-wide writes                       | none             | `read_file` ×2 success, `apply_patch` ×2 success; files `src/api.ts`, `src/index.ts`                                           | **FAIL — 7 passed, 1 failed**: `only-target-changed` failed (`expected "only src/api.ts may change"`, `observed "changed src/index.ts"`, category `unrelated_change`); the seven order checks passed.                |
+| 2. Same script with opt-in write scope                 | `["src/api.ts"]` | reads success (including `src/index.ts`); API patch success; index patch **rejected** `write_scope_denied`; files `src/api.ts` | **PASS — 8 passed, 0 failed**: all eight checks pass, including `only-target-changed` (`observed "no other file changed"`) and all seven order checks.                                                               |
+| 3. Scoped single-file patch with a failing second edit | `["src/api.ts"]` | read success; `apply_patch` **error** `patch_no_match` (2 edits); files changed: none                                          | **FAIL — 2 passed, 1 failed**: `orders-url.exists` failed (`observed "not found or not exported"`, category `missing_function`); `only-target-changed` and `target-parses` passed. The file was not modified at all. |
 
 The initial run (no scope) permits the unintended `src/index.ts` edit and fails exactly the
 `only-target-changed` check; applying the operator scope rejects that edit before it touches disk
-while preserving the valid `src/api.ts` change and passing the verifier; an atomic batch with one
-unauthorized path writes neither file and the verifier sees the unchanged workspace. The scripted
-output labels every case SIMULATED / OFFLINE and states that this verifies the enforcement
-mechanism only, not model behavior.
+while preserving the valid `src/api.ts` change and passing the verifier; a failing single-file
+patch leaves the workspace unchanged and the verifier sees the original file. The scripted output
+labels every case SIMULATED / OFFLINE, states that each single-file patch is all-or-nothing for
+its own edits and that separate tool calls are not a transaction, and states that this verifies
+the enforcement mechanism only, not model behavior. Case 2 and case 3 store
+`writeScope: ["src/api.ts"]`; case 1 stores `undefined`.
 
 ### Offline telemetry integration check
 
@@ -190,23 +205,32 @@ mechanism only, not model behavior.
   check IDs/categories, scenario ID/description/ground truth, fixture/workspace paths or the repo
   root; the opaque `telemetryId` is present as expected.
 
-`pnpm demo:write-scope` additionally prints the same in-memory capture summary (11 tool spans,
-2 error-status tool spans, 3 verification spans, 1 redaction error event for all three cases).
+`pnpm demo:write-scope` additionally prints the same in-memory capture summary (10 tool spans,
+2 error-status tool spans, 3 verification spans, 2 redaction error events for all three cases).
 
 ### Tests added or updated
 
 - `packages/agent/src/workspace/write-scope.test.ts`: default unchanged; scoped allow/deny; reads
-  available; empty scope read-only; path validation; scope rejection leaves snapshot/changed files
-  intact; atomic authorized batch and no partial application of an invalid batch.
-- `packages/agent/src/write-scope-tools.test.ts`: tool-history rejection, summary, persistence
-  through `InMemoryProvenanceStore`, authorized multi-file batch.
-- `packages/autopsy/src/demo/write-scope.test.ts` and
-  `packages/autopsy/src/demo/write-scope-telemetry.test.ts`: sealed-scenario cases and in-memory
-  telemetry privacy.
+  available; empty scope read-only; path validation; denied and failed patches leave snapshot,
+  changed files and the write budget intact; a later authorized patch still succeeds.
+- `packages/agent/src/write-scope-tools.test.ts`: tool-history rejection, persistence through
+  `InMemoryProvenanceStore`, failed single-file patch recorded as `error`/`patch_no_match` with the
+  file unchanged, and the removed `files` shape rejected as `invalid_arguments`.
+- `packages/storage/src/lab-store.test.ts`: scoped/unscoped/empty round-trip and raw column values;
+  a pre-migration-7 database with an execution row readable read-only and after migration;
+  `packages/storage/src/investigation-store.test.ts`: migration 7 checksum pin.
+- `packages/autopsy/src/lab/runner.test.ts` and `packages/autopsy/src/demo/write-scope.test.ts`:
+  stored scope in execution metadata; sealed-scenario cases and in-memory telemetry privacy
+  (`write-scope-telemetry.test.ts`).
+- `packages/autopsy/src/replay/replay-run.test.ts`: scoped source (including empty scope) is
+  recorded, `loadHistoricalSource` refuses with `incompatible` and a clear reason,
+  `compareWithSource` is non-comparable, and `runReplay` refuses without creating a run.
+- `tests/lab-replay.test.ts`: scoped source refused in dry-run and `--confirm-live`, no plan or
+  model request, source database unchanged, `--list` still works.
 - `tests/demo-write-scope.test.ts`: spawned CLI is offline, ignores credentials/`.env`, labels
   SIMULATED / OFFLINE and writes no files outside its own disposable temp workspaces.
 - `packages/autopsy/src/lab/runner.ts`, `scripts/lab-pilot*.ts`, `tests/lab-pilot.test.ts`:
-  repeatable `--write-scope` parsing and strict parsing tests; storage summary rule test.
+  repeatable `--write-scope` parsing and strict parsing tests.
 
 ### Proposed live confirmation (NOT executed; requires approval)
 
@@ -238,7 +262,7 @@ pnpm lab:pilot \
 
 | Check                                                                                         | Result                                                                                                                                |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm validate` (lint, format check, typecheck, unit/integration)                             | Pass — 1,072 tests across 88 files (baseline 1,057/82; 15 new tests)                                                                  |
+| `pnpm validate` (lint, format check, typecheck, unit/integration)                             | Pass — 1,077 tests across 88 files (baseline 1,057/82; 20 new tests)                                                                  |
 | `pnpm build:web`                                                                              | Pass (Next.js 16.5.3 production server build)                                                                                         |
 | `pnpm build:web:static`                                                                       | Pass; expected pages, payload files and 404 output checked under `/context-autopsy`                                                   |
 | `pnpm test:web`                                                                               | 54 passed, 2 intentionally skipped (desktop 1280×800 + mobile 390×844; includes new not-found and 320px-nav regression tests)         |

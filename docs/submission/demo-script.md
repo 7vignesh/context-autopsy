@@ -83,9 +83,10 @@ pnpm bench:offline --dry-run
 # 6. Write-scope remediation regression (about 5 s; SIMULATED / OFFLINE).
 pnpm demo:write-scope
 # Shows: unrestricted writes fail only-target-changed (7/8) after editing src/index.ts;
-# opt-in scope src/api.ts rejects that edit as write_scope_denied and passes 8/8; an
-# atomic two-file batch changes no file. Verifies the enforcement mechanism only,
-# not model behavior. No live request and no database file.
+# opt-in scope src/api.ts rejects that edit as write_scope_denied and passes 8/8; a
+# failing single-file patch changes no file. Scope metadata is stored locally and a
+# scoped run is refused for replay. Verifies the enforcement mechanism only, not model
+# behavior. No live request and no database file.
 ```
 
 If you want to show the live evidence without making any request, open the two Sentry traces from
