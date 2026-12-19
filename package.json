@@ -30,8 +30,9 @@
     "lab:replay": "tsx scripts/lab-replay.ts",
     "dev:web": "pnpm --filter @context-autopsy/web dev",
     "build:web": "pnpm --filter @context-autopsy/web build",
-    "test:web": "pnpm --filter @context-autopsy/web test:e2e",
-    "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
+    "test:web": "pnpm fixture:web && pnpm --filter @context-autopsy/web test:e2e",
+    "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
+    "fixture:web": "tsx scripts/dashboard-fixture.ts simulated && tsx scripts/dashboard-fixture.ts live"
   },
   "devDependencies": {
     "@context-autopsy/agent": "workspace:*",

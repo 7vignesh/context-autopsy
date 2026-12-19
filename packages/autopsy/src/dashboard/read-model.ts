@@ -569,8 +569,9 @@ export function readInvestigation(
       }[])
     : [];
   const guards = guardRunsFor(db, stored, policy);
-  const traceId = asString(run?.["trace_id"]) ?? stored.traceId ?? null;
-  const sentryUrl = buildTraceUrl(options.sentryTraceUrlTemplate, stored.traceId ?? null, mode);
+  // The investigation is one trace. Fall back to the source run only for records without one.
+  const traceId = stored.traceId ?? asString(run?.["trace_id"]) ?? null;
+  const sentryUrl = buildTraceUrl(options.sentryTraceUrlTemplate, traceId, mode);
   const tokenSum = (pick: "inputTokens" | "outputTokens"): number | null =>
     requests.reduce<number | null>(
       (sum, r) => (r[pick] === undefined ? sum : (sum ?? 0) + (r[pick] as number)),
