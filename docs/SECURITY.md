@@ -1,6 +1,6 @@
 # Security Model
 
-Status: partly implemented. P3 adds local context storage and its privacy rules (see "Data retention and local data privacy"). P2 adds the workspace and restricted tool controls described below. Active controls: secret handling (`.gitignore`, `.env.example`, a test scanning for secret-shaped literals), validated configuration that never echoes credentials, and the telemetry redaction in P1 (see [SENTRY.md](SENTRY.md)). Replay controls are design requirements for P5.
+Status: implemented through P9A, with one review per control area. The controls below are in place for storage (P3), workspace and tools (P2), telemetry (P1), laboratory (P4), replay (P5), guards (P6), benchmark (P7A) and the dashboard (P8), and the live commands isolate their databases (P9A). The P9A review, the control-to-test matrix and the dependency audit are in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
 
 ## Threat model
 
@@ -82,7 +82,7 @@ Implemented in P2.
 - Verification specs are validated data. Paths cannot contain `..` and regular expressions are checked when the spec is loaded.
 - Scenarios, fixtures and corpora are synthetic and hash-sealed. Cross-project retrieval is limited to namespaces that start with `synthetic-` and are explicitly enabled.
 - Stored verdicts contain expected and observed descriptions and file and line references. They are local only and are never sent to Sentry. They can mention identifiers from the synthetic fixture.
-- The live pilot (`pnpm lab:pilot`) is the only laboratory command that contacts a model. It needs a scenario ID, an explicit confirmation flag, a Sentry DSN and a Gemini key, runs at most 6 model requests, never retries quota errors and has no provider or model fallback. Tests only start it without credentials and check it refuses.
+- The live pilot (`pnpm lab:pilot`) is the only laboratory command that contacts a model. It needs a scenario ID, an explicit confirmation flag, a Sentry DSN and a Gemini key, runs at most 6 model requests, never retries quota errors and has no provider or model fallback. Its arguments are parsed strictly, and `--db <file>` writes an isolated experiment database instead of the shared local database; the database is opened only after every preflight check has passed. Tests only start it without credentials and check it refuses. The predeclared live experiment plan, commands and verification procedure are in [LIVE-VALIDATION.md](LIVE-VALIDATION.md); it has not been executed.
 
 ## Replay safety
 
@@ -123,7 +123,9 @@ The offline benchmark starts the real Sentry SDK with an in-memory transport and
 - An investigation ID is matched against `inv_<uuid>` before any lookup. Nothing from a URL becomes a file path or a query.
 - Sentry: a trace link is built only for a live trace, from an https template supplied by the operator in `CONTEXT_AUTOPSY_SENTRY_TRACE_URL` that contains `{traceId}`, and only for a valid 32-character hex trace ID. The trace ID shown in Technical details and the ID in the link are the same investigation trace. Simulated and mixed evidence never gets a link, even when a trace ID and a template exist. No Sentry SDK, DSN or token is read by the dashboard, and it imports no telemetry package.
 - The pages send only bounded view-model text to the browser (no database rows, no file paths, no environment values). A 404 page is shown for unknown or malformed IDs. Rendered pages are checked in Playwright tests for private paths, credentials and environment variable names. A Playwright test also scans the built client bundles in `.next/static` for dataset content, database file names, environment variable names, `node:sqlite`, credential shapes and private paths, and checks that the shipped demonstration dataset contains none of them.
-- The project's dashboard scripts start Next on `127.0.0.1`. There is no authentication and it is a local tool; do not expose it to an untrusted network.
+- A public demonstration deployment sets `CONTEXT_AUTOPSY_PUBLIC_DEMO=1`. That flag always selects the bundled committed dataset and ignores `CONTEXT_AUTOPSY_MODE`, `CONTEXT_AUTOPSY_DB` and `CONTEXT_AUTOPSY_DEMO_DATASET`, so a misconfigured hosting environment cannot expose a server database. A Playwright server sets all three conflicting variables at once and confirms the committed dataset is served and the decoy database is never created. The committed dataset is statically imported into the server build; a runtime file is not needed.
+- The local developer scripts (`dev`, `start`) bind `127.0.0.1`; `start:public` binds `0.0.0.0` only for the read-only public demo. There is no authentication; do not add local-mode variables to a public deployment. The recommended configuration and smoke checks are in [DEPLOYMENT.md](DEPLOYMENT.md).
+- The dashboard data layer (`src/lib/data`) imports `server-only` and reads through allowed public workspace exports only; `tests/package-boundaries.test.ts` enforces both, and client components cannot import it.
 - `pnpm fixture:web` writes two synthetic fixture databases under the git-ignored `apps/web/.e2e-data/` for the local-mode tests. They are built from sealed scenarios with a scripted stand-in model and in-memory telemetry (nothing is sent), never from a real model or the user's database, and they are not part of the build output or a deployment. The fixture script refuses any target outside that directory or inside `.context-autopsy/`.
 
 ## Reporting vulnerabilities

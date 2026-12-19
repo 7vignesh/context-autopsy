@@ -1,6 +1,6 @@
 # Evaluation
 
-Status: methodology. No benchmark has been run. This repository contains no results, and none may be added except by the benchmark runner (P7).
+Status: methodology and results. The offline benchmark has been run once in full as offline-v1.1; its 1440 executions are SIMULATED and committed in `benchmarks/results/offline-v1.1`. No real-model benchmark exists, and results are only ever produced by the benchmark runner.
 
 ## Goals
 
@@ -69,7 +69,7 @@ Standard tests and `pnpm demo:failure` use **simulated** models: scripts written
 
 1. **Baseline.** No guard.
 2. **Basic guard.** Cheap rules (for example, project-scope filtering, age thresholds, exact-conflict detection).
-3. **Enhanced guard.** Basic guard plus counterfactual-informed checks (to be defined in P6).
+3. **Enhanced guard.** Basic guard plus counterfactual-informed checks (implemented in P6).
 
 All conditions use the same scenarios, model, settings, and repeat counts.
 
@@ -180,6 +180,10 @@ A run that finishes normally usually needs fewer requests (the simulated runs us
 
 The only live run so far is the P4 pilot recorded above: it used all six requests, ended INCONCLUSIVE and has no persisted tool history. It can be replayed as a diagnostic investigation (see the dry-run example in the README). It does not establish that the context caused anything, and a replay of it would be a different set of runs of a stochastic model, not a rerun of the same one.
 
+### Planned first live counterfactual investigation (P9A)
+
+A small, predeclared live experiment is documented in [LIVE-VALIDATION.md](LIVE-VALIDATION.md): one source run on a sealed scenario chosen for task simplicity, one justified removal, three repetitions per condition, and a combined ceiling of 42 model requests. It has **not** been executed; no live counterfactual investigation, live attribution result or live replay evidence exists in this repository. Any result it produces later would be exploratory evidence from one scenario and one model, not a failure rate or a method validation.
+
 ## Context guards (P6)
 
 P6 builds protection. It does not measure how well the protection works on real models. That measurement is P7.
@@ -214,7 +218,7 @@ Accuracy of each guard against the hidden labels, over all scenario families wit
 
 ## Offline benchmark (P7A)
 
-`pnpm bench:offline` compares NoGuard, BasicGuard and EnhancedGuard on all twelve scenarios (six faulty, six matched clean controls) with a **simulated** model. It is the framework that P7B will run and that a later milestone may point at real models. It makes no network request, reads no credential and uses an in-memory Sentry transport. `pnpm bench:offline --dry-run` prints the whole plan, the execution count and the configuration fingerprint. `--smoke` runs a small configuration for development. The full run is not part of any test.
+`pnpm bench:offline` compares NoGuard, BasicGuard and EnhancedGuard on all twelve scenarios (six faulty, six matched clean controls) with a **simulated** model. It is the framework that produced the committed offline-v1.1 run and that a later milestone may point at real models. It makes no network request, reads no credential and uses an in-memory Sentry transport. `pnpm bench:offline --dry-run` prints the whole plan, the execution count and the configuration fingerprint. `--smoke` runs a small configuration for development. The full run is not part of any test.
 
 ### Results of the first full offline run (SIMULATED)
 
