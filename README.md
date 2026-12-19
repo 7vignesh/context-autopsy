@@ -6,13 +6,13 @@ Built for the Sentry Agent Tracing Challenge. MIT licensed.
 
 ## Current status
 
-**Milestones P0 to P6 are merged. P7 (the offline benchmark and its first full run) is implemented and in review. P8 (the investigation dashboard) is implemented and in review as PR #8. The repository now contains one set of benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** The dashboard reads those results and a SIMULATED demonstration dataset; there is no real-model evaluation of any guard. One live pilot has been run and it was inconclusive. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the dashboard, the replay demonstration and the benchmark print is SIMULATED.** What exists:
+**Milestones P0 to P8 are merged. P9A (release readiness: security review, end-to-end integration test, deployment preparation and a predeclared live-validation plan) is implemented and in review. The repository contains one set of offline benchmark results, and every number in it is SIMULATED: the model is a seeded random program, so nothing here is a real-model failure rate, a cost saving or evidence of production effectiveness.** The dashboard reads those results and a SIMULATED demonstration dataset; there is no real-model evaluation of any guard. One live pilot (P4) has been run and it was inconclusive; no live counterfactual investigation has been completed. **This repository contains no measured failure rates and no measured attribution accuracy. Everything the dashboard, the replay demonstration and the benchmark print is SIMULATED.** What exists:
 
-- A pnpm workspace with six empty package placeholders (`export {}`) and strict TypeScript.
-- ESLint, Prettier, and Vitest, wired to root scripts.
-- A small test suite for repository invariants (layout, `.env` handling, secret-shaped literals).
-- A GitHub Actions workflow that runs install, lint, format check, typecheck, and tests on Ubuntu and Windows.
-- The specification documents in `docs/`.
+- A strict TypeScript pnpm workspace with seven packages (`agent`, `context`, `verifier`, `telemetry`, `storage`, `autopsy`, `dashboard-schema`) and the Next.js dashboard in `apps/web`.
+- ESLint, Prettier, Vitest and Playwright, wired to root scripts, and a CI workflow (install, lint, format check, typecheck, unit tests, web build, Playwright) on Ubuntu and Windows.
+- Repository invariant, package-boundary and security tests, including a security control-to-test matrix in [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
+- A complete offline pipeline test from a sealed scenario through retrieval, execution, verification, replay, attribution, an evidence-aware guard and the dashboard read model.
+- The specification and operations documents in `docs/`.
 - P1: validated configuration, a Sentry telemetry boundary (`packages/telemetry`) with privacy filtering, a Google and OpenAI model adapter with bounded requests and error classification (`packages/agent`), and `pnpm smoke:agent`, a live smoke test that makes at most 3 model requests, with deterministic verification, and that requires both provider credentials and `SENTRY_DSN` before it makes any request. See [docs/SENTRY.md](docs/SENTRY.md).
 
 - P8: an investigation dashboard (`apps/web`, Next.js and Tailwind). It reads a versioned, validated dataset read-only: by default the committed demonstration dataset `apps/web/data/demo-dataset.json`, produced by running the real investigation pipeline with a **simulated** model (`pnpm dashboard:dataset`), or a local database in read-only mode (`CONTEXT_AUTOPSY_MODE=local` with `CONTEXT_AUTOPSY_DB`). The investigations page opens with a featured case: what failed, which context was suspicious and what the replays observed, with a direct link to the full investigation. Pages: investigation list with search and filters, an investigation view (verifier findings, execution timeline, delivered context with side-by-side comparison, replay conditions with intervals, recommendations, technical details), the committed benchmark summary, and guard analysis. Every rate shows its numerator and denominator; a missing value is a dash, never zero. Nothing is labelled live unless it was recorded live, a trace link is built only for a live trace with a configured URL, and no Sentry link is built for simulated evidence. Playwright tests run against seeded data in demo mode and against small synthetic fixture databases in local mode, and check that the database is byte-identical after access. The dashboard scripts bind to `127.0.0.1`. No real-model result is shown anywhere. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#investigation-dashboard-p8).
@@ -49,7 +49,7 @@ What it does not show: it does not measure a real model, a real provider, a cost
 
 P1 is verified two ways. The automated tests are offline: mock models, a fake HTTP endpoint, and an in-memory Sentry transport. In addition, the maintainer ran `pnpm smoke:agent` once against Gemini (`gemini-3.1-flash-lite`: 2 model calls, 1 tool call, 315 input and 31 output tokens, verification passed) and confirmed the trace in Sentry. Details and caveats are in [docs/SENTRY.md](docs/SENTRY.md).
 
-Context guards and remediation (P6), benchmark experiments (P7) and the P8 dashboard are implemented. Everything they report is SIMULATED: no benchmark has been run against a real model, and this repository contains no measured real-model results. P9 is not started. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Context guards and remediation (P6), benchmark experiments (P7), the P8 dashboard and the P9A release-readiness work are implemented. Everything they report is SIMULATED: no benchmark has been run against a real model, and this repository contains no measured real-model results. P9A only prepares a bounded live experiment ([docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md)); it has not been executed and needs approval first. The public demo deployment is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); nothing has been deployed or paid for. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Windows was verified locally. Linux is covered only by the CI matrix; check the CI badge or Actions tab for its actual state.
 
@@ -86,6 +86,14 @@ pnpm lab:replay --run <run ID> --candidate <revision> --repetitions 3 --max-tota
 ```
 
 That prints the plan and the most model requests it could ever use. It is a dry run: no credentials, no network, and the source database is not modified.
+
+To check stored investigation reports read-only (no model, no credentials, no write):
+
+```
+pnpm lab:inspect --db .context-autopsy/p9a-live/investigation.db
+```
+
+Public deployment of the read-only dashboard is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (`CONTEXT_AUTOPSY_PUBLIC_DEMO=1` serves the committed dataset and disables local databases). The predeclared plan for the first bounded live experiment is in [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md); it has not been run.
 
 ## Problem
 
@@ -127,6 +135,9 @@ Details and dependency rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) design
 - [docs/EVALUATION.md](docs/EVALUATION.md) benchmark methodology
 - [docs/SECURITY.md](docs/SECURITY.md) security model
+- [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) P9A security review, control-to-test matrix and dependency audit
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) public demo deployment guide and smoke checks
+- [docs/LIVE-VALIDATION.md](docs/LIVE-VALIDATION.md) predeclared, unexecuted plan for the first live counterfactual investigation
 - [docs/ROADMAP.md](docs/ROADMAP.md) milestones P0 to P10
 - [AGENTS.md](AGENTS.md) contributor and coding-agent conventions
 

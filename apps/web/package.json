@@ -8,7 +8,8 @@
     "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "start:public": "next start --hostname 0.0.0.0"
   },
   "dependencies": {
     "@context-autopsy/autopsy": "workspace:*",

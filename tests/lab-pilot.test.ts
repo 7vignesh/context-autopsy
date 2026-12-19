@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import {
 import type { PilotChecks } from "../scripts/lab-pilot-preflight.js";
 
 const ok: PilotChecks = {
-  args: { scenario: "stale-api-version", confirmLive: true },
+  args: { scenario: "stale-api-version", confirmLive: true, db: undefined, problems: [] },
   scenarioIds: ["stale-api-version", "stale-pricing-convention"],
   sentryEnabled: true,
   llmIssues: [],
@@ -25,11 +25,19 @@ describe("pilotPreflightIssues", () => {
   });
 
   it.each([
-    ["no scenario", { args: { scenario: undefined, confirmLive: true } }, "--scenario"],
-    ["an unknown scenario", { args: { scenario: "nope", confirmLive: true } }, "unknown scenario"],
+    [
+      "no scenario",
+      { args: { scenario: undefined, confirmLive: true, db: undefined, problems: [] } },
+      "--scenario",
+    ],
+    [
+      "an unknown scenario",
+      { args: { scenario: "nope", confirmLive: true, db: undefined, problems: [] } },
+      "unknown scenario",
+    ],
     [
       "no live confirmation",
-      { args: { scenario: "stale-api-version", confirmLive: false } },
+      { args: { scenario: "stale-api-version", confirmLive: false, db: undefined, problems: [] } },
       CONFIRM_FLAG,
     ],
     ["no Sentry DSN", { sentryEnabled: false }, "SENTRY_DSN"],
@@ -48,7 +56,7 @@ describe("pilotPreflightIssues", () => {
   it("reports every missing item together", () => {
     const issues = pilotPreflightIssues({
       ...ok,
-      args: { scenario: undefined, confirmLive: false },
+      args: { scenario: undefined, confirmLive: false, db: undefined, problems: [] },
       sentryEnabled: false,
       llmIssues: ["key missing"],
     });
@@ -59,12 +67,39 @@ describe("pilotPreflightIssues", () => {
     expect(parsePilotArgs(["--scenario", "a", CONFIRM_FLAG])).toEqual({
       scenario: "a",
       confirmLive: true,
+      db: undefined,
+      problems: [],
     });
-    expect(parsePilotArgs(["--scenario", "--confirm-live"])).toEqual({
+    expect(parsePilotArgs(["--scenario", "--confirm-live"])).toMatchObject({
       scenario: undefined,
       confirmLive: true,
     });
-    expect(parsePilotArgs([])).toEqual({ scenario: undefined, confirmLive: false });
+    expect(parsePilotArgs([])).toEqual({
+      scenario: undefined,
+      confirmLive: false,
+      db: undefined,
+      problems: [],
+    });
+    expect(parsePilotArgs(["--scenario", "a", CONFIRM_FLAG, "--db", "isolated.db"])).toEqual({
+      scenario: "a",
+      confirmLive: true,
+      db: "isolated.db",
+      problems: [],
+    });
+  });
+
+  it("refuses an unknown or incomplete option instead of guessing", () => {
+    expect(parsePilotArgs(["--scenario", "a", "--db"]).problems).toContain("--db needs a value");
+    expect(parsePilotArgs(["--db", "--confirm-live"]).problems).toContain("--db needs a value");
+    expect(parsePilotArgs(["--scenario", "a", "--force"]).problems.join()).toContain(
+      "unknown option",
+    );
+    expect(parsePilotArgs(["--scenario", "a", "--scenario", "b"]).problems.join()).toContain(
+      "only once",
+    );
+    expect(
+      pilotPreflightIssues({ ...ok, args: parsePilotArgs(["--scenario", "a", "--db"]) }),
+    ).toContain("--db needs a value");
   });
 });
 
@@ -119,5 +154,22 @@ describe("pnpm lab:pilot entry point", () => {
     expect(openai.status).toBe(2);
     expect(openai.stderr).toContain("no provider fallback");
     expect(openai.stdout).not.toContain("LIVE PILOT");
+  });
+
+  it("never creates an isolated --db file when the run is refused", () => {
+    const missing = runScript([
+      "--scenario",
+      "stale-api-version",
+      CONFIRM_FLAG,
+      "--db",
+      "isolated.db",
+    ]);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain("SENTRY_DSN is required");
+    expect(existsSync(join(emptyDir, "isolated.db"))).toBe(false);
+    const malformed = runScript(["--scenario", "stale-api-version", CONFIRM_FLAG, "--db"]);
+    expect(malformed.status).toBe(2);
+    expect(malformed.stderr).toContain("--db needs a value");
+    expect(malformed.stdout).not.toContain("LIVE PILOT");
   });
 });

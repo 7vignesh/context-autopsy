@@ -4,6 +4,7 @@ import {
   LIVE_FIXTURE,
   MISSING_DB,
   PORTS,
+  PUBLIC_DECOY_DB,
   SENTRY_TEMPLATE,
   SIMULATED_FIXTURE,
   UNSUPPORTED_DATASET,
@@ -63,5 +64,12 @@ export default defineConfig({
       local(LIVE_FIXTURE.db, { CONTEXT_AUTOPSY_SENTRY_TRACE_URL: SENTRY_TEMPLATE }),
     ),
     server(PORTS.localLiveNoTemplate, local(LIVE_FIXTURE.db)),
+    // A public demo ignores local mode, a database path and a dataset override in its environment.
+    server(PORTS.publicDemo, {
+      CONTEXT_AUTOPSY_PUBLIC_DEMO: "1",
+      CONTEXT_AUTOPSY_MODE: "local",
+      CONTEXT_AUTOPSY_DB: PUBLIC_DECOY_DB,
+      CONTEXT_AUTOPSY_DEMO_DATASET: UNSUPPORTED_DATASET,
+    }),
   ],
 });

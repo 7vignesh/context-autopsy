@@ -1,11 +1,12 @@
 /**
  * Live pilot: runs exactly ONE synthetic scenario against the configured Gemini model.
  *
- *   pnpm lab:pilot --scenario <id> --confirm-live
+ *   pnpm lab:pilot --scenario <id> --confirm-live [--db <file>]
  *
  * Limits: at most 6 model requests, no retries (quota errors are never retried), no provider or
  * model fallback, no other scenario. A single run is one sample from a stochastic model. It is not
- * a failure rate and says nothing about causes.
+ * a failure rate and says nothing about causes. Use --db to write an isolated experiment database
+ * instead of the shared local database.
  *
  * Telemetry is initialized before the agent package (and `ai`) is loaded.
  */
@@ -80,10 +81,12 @@ if (
 }
 
 const loaded = autopsy.loadScenarioFile(resolve(scenarioDir, `${args.scenario}.json`), root);
-const resultsDb = storage.Db.open({ path: defaultDatabasePath(root) });
+const dbPath = args.db === undefined ? defaultDatabasePath(root) : resolve(args.db);
+const resultsDb = storage.Db.open({ path: dbPath });
 const maxCalls = Math.min(loaded.scenario.budgets.maxModelCalls, autopsy.MAX_SCENARIO_MODEL_CALLS);
 
 console.log("LIVE PILOT: one scenario, one real model, up to " + maxCalls + " model requests.");
+console.log(`Database: ${args.db === undefined ? "default local database" : args.db}`);
 console.log(
   `Scenario: ${loaded.scenario.id} (${loaded.scenario.family}). Model: ${config.provider} / ${config.model}`,
 );
