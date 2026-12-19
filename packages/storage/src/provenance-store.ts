@@ -79,6 +79,7 @@ const SUMMARY_RULES: Readonly<Record<string, "path" | "count" | "flag">> = {
   queryLength: "count",
   edits: "count",
   createsFile: "flag",
+  files: "count",
 };
 const SAFE_TEXT = /^[A-Za-z0-9._@+/-]{1,200}$/;
 const MAX_SUMMARY_JSON = 512;

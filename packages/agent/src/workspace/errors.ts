@@ -11,6 +11,7 @@ export type WorkspaceErrorCode =
   | "patch_ambiguous"
   | "invalid_request"
   | "workspace_setup"
+  | "write_scope_denied"
   | "cancelled";
 
 /**

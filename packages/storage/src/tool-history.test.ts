@@ -45,6 +45,7 @@ describe("sanitizeToolSummary", () => {
         queryLength: 7,
         edits: 2,
         createsFile: false,
+        files: 2,
       }),
     ).toEqual({
       path: "src/a.ts",
@@ -52,6 +53,7 @@ describe("sanitizeToolSummary", () => {
       queryLength: 7,
       edits: 2,
       createsFile: false,
+      files: 2,
     });
   });
 
@@ -66,6 +68,7 @@ describe("sanitizeToolSummary", () => {
         edits: -1,
         queryLength: 1.5,
         recursive: "yes",
+        files: -1,
       }),
     ).toEqual({});
     expect(sanitizeToolSummary({ path: "../outside.ts" })).toEqual({});

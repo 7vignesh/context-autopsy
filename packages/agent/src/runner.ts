@@ -404,7 +404,13 @@ export async function runToolAgent(options: AgentRunOptions): Promise<AgentRunRe
           return output;
         } catch (error) {
           if (error instanceof WorkspaceError) {
-            record(error.code === "cancelled" ? "cancelled" : "error", error.code);
+            const status =
+              error.code === "cancelled"
+                ? "cancelled"
+                : error.code === "write_scope_denied"
+                  ? "rejected"
+                  : "error";
+            record(status, error.code);
             throw error;
           }
           record("error", "unexpected");

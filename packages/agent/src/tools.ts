@@ -54,28 +54,42 @@ const searchFilesInput = z.strictObject({
   maxResults: z.number().int().min(1).max(50).optional(),
 });
 
-const applyPatchInput = z.strictObject({
+const patchEdits = z
+  .array(
+    z.strictObject({
+      oldText: z
+        .string()
+        .min(1)
+        .max(MAX_TEXT)
+        .describe("Exact text to replace. Must occur exactly once."),
+      newText: z.string().max(MAX_TEXT),
+    }),
+  )
+  .min(1)
+  .max(10);
+
+const patchContent = z.string().max(MAX_TEXT * 4);
+
+const patchChange = z.strictObject({
   path,
-  edits: z
-    .array(
-      z.strictObject({
-        oldText: z
-          .string()
-          .min(1)
-          .max(MAX_TEXT)
-          .describe("Exact text to replace. Must occur exactly once."),
-        newText: z.string().max(MAX_TEXT),
-      }),
-    )
+  edits: patchEdits.optional().describe("Replacements for an existing file."),
+  newFileContent: patchContent
+    .optional()
+    .describe("Full content for a new file. The file must not exist."),
+});
+
+const applyPatchInput = z.strictObject({
+  path: path.optional().describe("One file to edit. Use with edits or newFileContent."),
+  edits: patchEdits.optional().describe("Replacements for the single file."),
+  newFileContent: patchContent.optional().describe("Full content for the single new file."),
+  files: z
+    .array(patchChange)
     .min(1)
     .max(10)
     .optional()
-    .describe("Replacements for an existing file."),
-  newFileContent: z
-    .string()
-    .max(MAX_TEXT * 4)
-    .optional()
-    .describe("Full content for a new file. The file must not exist."),
+    .describe(
+      "An atomic multi-file batch of up to 10 changes. Validated before any file is written.",
+    ),
 });
 
 /**
@@ -135,10 +149,34 @@ export function createWorkspaceRegistry(workspace: Workspace): ToolRegistry {
     apply_patch: {
       tool: tool({
         description:
-          "Edit an existing file with exact-match replacements (edits), or create a new file (newFileContent). Provide exactly one of the two.",
+          "Edit an existing file with exact-match replacements (edits), or create a new file (newFileContent). Use files for an atomic multi-file batch. Provide exactly one mode.",
         inputSchema: applyPatchInput,
-        execute: async (input, { abortSignal }) =>
-          workspace.patch(
+        execute: async (input, { abortSignal }) => {
+          if (input.files !== undefined) {
+            if (
+              input.path !== undefined ||
+              input.edits !== undefined ||
+              input.newFileContent !== undefined
+            ) {
+              throw new WorkspaceError(
+                "invalid_request",
+                "Provide either files or path/edits/newFileContent, not both",
+              );
+            }
+            const changes = input.files.map((file) => ({
+              path: file.path,
+              ...(file.edits !== undefined ? { edits: file.edits } : {}),
+              ...(file.newFileContent !== undefined ? { newFileContent: file.newFileContent } : {}),
+            }));
+            return workspace.patchMany(changes, abortSignal);
+          }
+          if (input.path === undefined) {
+            throw new WorkspaceError(
+              "invalid_request",
+              "Provide either files or path/edits/newFileContent",
+            );
+          }
+          return workspace.patch(
             input.path,
             {
               ...(input.edits !== undefined ? { edits: input.edits } : {}),
@@ -147,13 +185,21 @@ export function createWorkspaceRegistry(workspace: Workspace): ToolRegistry {
                 : {}),
             },
             abortSignal,
-          ),
+          );
+        },
       }),
-      summarize: (input: z.infer<typeof applyPatchInput>) => ({
-        path: input.path,
-        edits: input.edits?.length ?? 0,
-        createsFile: input.newFileContent !== undefined,
-      }),
+      summarize: (input: z.infer<typeof applyPatchInput>) =>
+        input.files !== undefined
+          ? {
+              files: input.files.length,
+              edits: input.files.reduce((total, file) => total + (file.edits?.length ?? 0), 0),
+              createsFile: input.files.some((file) => file.newFileContent !== undefined),
+            }
+          : {
+              path: input.path ?? "",
+              edits: input.edits?.length ?? 0,
+              createsFile: input.newFileContent !== undefined,
+            },
     },
   };
 }

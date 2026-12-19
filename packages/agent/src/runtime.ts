@@ -160,6 +160,12 @@ export interface AgentTaskOptions {
   readonly telemetry: Telemetry;
   readonly limits?: Partial<AgentLimits>;
   readonly workspaceLimits?: Partial<WorkspaceLimits>;
+  /**
+   * Optional operator-defined list of workspace-relative files the model may create or modify.
+   * Omitted: unchanged behaviour (writes anywhere inside the workspace). Never derived from
+   * scenario or verifier data.
+   */
+  readonly writeScope?: readonly string[];
   readonly runId?: string;
   readonly conversationId?: string;
   /** Cooperative cancellation. */
@@ -523,6 +529,7 @@ export async function runAgentTask(options: AgentTaskOptions): Promise<AgentExec
           workspace = await Workspace.create(options.task.fixtureDir, {
             ...(options.workspaceLimits !== undefined ? { limits: options.workspaceLimits } : {}),
             ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
+            ...(options.writeScope !== undefined ? { writeScope: options.writeScope } : {}),
           });
           const registry = createWorkspaceRegistry(workspace);
           const summaries = Object.fromEntries(
