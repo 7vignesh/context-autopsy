@@ -28,3 +28,6 @@ apps/web/test-results/
 apps/web/playwright-report/
 apps/web/tsconfig.tsbuildinfo
 apps/web/next-env.d.ts
+
+# static GitHub Pages export output
+apps/web/out/

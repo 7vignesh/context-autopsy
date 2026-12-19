@@ -1,10 +1,19 @@
 import type { NextConfig } from "next";
 
+const staticExport = process.env["NEXT_STATIC_EXPORT"] === "1";
+const staticBasePath =
+  staticExport === false
+    ? ""
+    : (process.env["NEXT_STATIC_BASE_PATH"] ?? "/context-autopsy").replace(/\/+$/, "");
+
 // The dashboard reads TypeScript sources of the workspace packages, which use NodeNext style
 // `.js` import specifiers. The alias lets the bundler find the `.ts` files behind them.
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  ...(staticExport
+    ? { output: "export" as const, trailingSlash: true, basePath: staticBasePath }
+    : {}),
   transpilePackages: [
     "@context-autopsy/autopsy",
     "@context-autopsy/agent",
