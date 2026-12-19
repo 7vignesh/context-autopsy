@@ -12,8 +12,8 @@ Status: design. P0 contains only empty package placeholders.
 | `packages/storage`          | SQLite (`node:sqlite`) schema, migrations, context repository, retrieval provider and provenance store. Only package touching the DB driver.            | P3         |
 | `packages/verifier`         | Declarative, deterministic checks on final files using the TypeScript syntax tree. Never executes model output. Depends only on `typescript` and `zod`. | P4         |
 | `packages/autopsy`          | Failure laboratory (P4: scenarios, runner, preview). Later: suspicion detection, replay orchestration, attribution statistics, guards.                  | P4, P5, P6 |
-| `apps/web`                  | Next.js and Tailwind dashboard for investigations. Reads through `storage` and `autopsy` public exports only.                                           | P8A        |
-| `packages/dashboard-schema` | Typed, validated read-only view models for the dashboard, the list summary projection and the dataset safety audit. Pure JSON shapes, no I/O.           | P8A        |
+| `apps/web`                  | Next.js and Tailwind dashboard for investigations. Reads through `storage` and `autopsy` public exports only.                                           | P8         |
+| `packages/dashboard-schema` | Typed, validated read-only view models for the dashboard, the list summary projection and the dataset safety audit. Pure JSON shapes, no I/O.           | P8         |
 | `benchmarks/`               | Scenario definitions, disposable fixtures, runner, committed results.                                                                                   | P4, P7     |
 
 ## Package dependency boundaries
@@ -359,7 +359,7 @@ The guard is a `context guard` span under the agent run, after `context retrieva
 
 ### Benchmark results and the dashboard (P7)
 
-The benchmark writes `results.json` (schema version 2) and a Markdown summary that is rendered from it. Results are read by file. The dashboard (P8A) reads `benchmarks/results/offline-v1.1/results.json` through `loadBenchmark`, which calls `verifyResults` and refuses a file that fails, and does not recompute metrics. The README and EVALUATION headline table is generated from the committed results by `pnpm bench:docs`, and a test checks that it matches.
+The benchmark writes `results.json` (schema version 2) and a Markdown summary that is rendered from it. Results are read by file. The dashboard (P8) reads `benchmarks/results/offline-v1.1/results.json` through `loadBenchmark`, which calls `verifyResults` and refuses a file that fails, and does not recompute metrics. The README and EVALUATION headline table is generated from the committed results by `pnpm bench:docs`, and a test checks that it matches.
 
 ## Independent verification
 
@@ -408,7 +408,7 @@ There are no foreign keys from snapshots to revisions on purpose: a snapshot car
 
 Benchmark results will also be written as JSON files in `benchmarks/results/` so they can be reviewed in git.
 
-## Investigation dashboard (P8A)
+## Investigation dashboard (P8)
 
 `apps/web` is a Next.js (App Router) and Tailwind application. It reads only through a small `DataSource` interface with five bounded calls: list, get by ID, featured ID, benchmark overview and investigations with guard runs. IDs are checked against `inv_<uuid>` before they reach a source, so a request can never become a path or a query.
 
@@ -420,7 +420,13 @@ Data sources:
 
 The investigation page opens with a summary of three facts taken from recorded fields (verifier outcome, rule-based suspects, and replay effects with intervals and sample sizes). The suspicion ranking is always shown as a hypothesis, and the replay panel reports effects, intervals and sample sizes for the operational and semantic bases separately. Usage figures for simulated runs are labelled as simulated. Nothing in the dashboard computes a statistic; every number is read from stored evidence or the verified benchmark results.
 
-Tests: Vitest covers the schema, the audit, the committed dataset (label, rates against counts, no Sentry link, benchmark block equal to `loadBenchmark`), trace URL building and the formatting and scale helpers. Playwright tests run against a production build served three ways with the same build: demo data, local mode with a missing database, and an unsupported dataset version. They cover the golden path, the timeline detail, the context comparison, the replay basis toggle and evidence drawer, the list filters, the benchmark and guard pages, not-found and data-error states, and that no private path or credential reaches a page.
+Tests: Vitest covers the schema, the audit, the committed dataset (label, rates against counts, no Sentry link, benchmark block equal to `loadBenchmark`), trace URL building and the formatting and scale helpers. Playwright tests run against one production build served several ways: demo mode (with a decoy `CONTEXT_AUTOPSY_DB` in its environment it must ignore), local mode on two synthetic fixture databases built by `pnpm fixture:web`, local mode with a missing database, and an unsupported dataset version. They cover the golden path, the featured case on the investigations page, the timeline detail, the context comparison, the replay basis toggle and evidence drawer, keyboard focus and section anchors, the list filters, the benchmark and guard pages, not-found and data-error states, and that no private path or credential reaches a page or a client bundle.
+
+### Local-mode fixture databases
+
+`scripts/dashboard-fixture.ts` runs the real pipeline into two throwaway databases under `apps/web/.e2e-data/` (git-ignored), using sealed scenarios and a scripted stand-in model, never a real model and never `.context-autopsy/`. The SIMULATED one is recorded with telemetry disabled and has no trace ID. The live one is recorded in live mode with telemetry captured in memory (never sent) and has a 32-character investigation trace ID. A manifest beside each database records the expected fields, and the tests compare the rendered pages with it. The tests hash each database before and after the browser session and require it to be byte-identical with no journal or WAL side file.
+
+The trace shown in Technical details is the investigation trace, and the Sentry link is built from the same trace ID. The project scripts start Next on `127.0.0.1`, so local mode is not exposed on the network by default.
 
 ## Optional Fossel integration
 
