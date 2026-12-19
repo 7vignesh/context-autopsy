@@ -251,7 +251,7 @@ Paired change in verified pass rate on the faulty scenarios, percentage points (
 - EnhancedGuard (evidence-assisted) versus BasicGuard: 6.7 [0.0, 21.1] (6 scenarios)
 - Evidence-assisted versus cold start (benefit of history): 6.7 [0.0, 21.1] (6 scenarios)
 
-Full tables: [`benchmarks/results/offline-v1.1/summary.md`](benchmarks/results/offline-v1.1/summary.md).
+Full tables: [`benchmarks/results/offline-v1.1/summary.md`](https://github.com/7vignesh/context-autopsy/blob/main/benchmarks/results/offline-v1.1/summary.md).
 <!-- bench-headline:end -->
 
 Reproduce: `pnpm bench:freeze --check`, then `pnpm bench:offline --dry-run`, then `pnpm bench:offline --out <new directory>`. The committed results are in `benchmarks/results/offline-v1.1/`, and `pnpm bench:docs` regenerates this table from them. A complete run takes about five to ten minutes. The deterministic fingerprint in `results.json` is the same for any complete run of the same code and configuration, which was checked by running the experiment twice (`offline-v1` and `offline-v1.1` have identical execution records).

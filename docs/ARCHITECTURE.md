@@ -1,6 +1,6 @@
 # Architecture
 
-Status: implemented through P9A. P0 to P8 are merged; P9A adds the security review, the complete-pipeline integration test, the public-demo deployment mode and the predeclared live-validation plan.
+Status: implemented through P9C. P0 to P9 are merged; P9C adds the static GitHub Pages public demo. P10 submission documents live in `docs/submission/`.
 
 ## Components
 

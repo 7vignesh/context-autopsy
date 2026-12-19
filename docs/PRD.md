@@ -45,7 +45,7 @@ Agents fail silently when their context is wrong. Existing tracing shows what ha
 
 ## MVP scope
 
-Milestones P1 to P8: Sentry-traced live model call, restricted-tool agent, provenance, four failure scenario families with verifiers, counterfactual replay with attribution, guards, a benchmark runner, and a local dashboard. Hackathon submission materials in P10.
+Milestones P1 to P8: Sentry-traced live model call, restricted-tool agent, provenance, four failure scenario families with verifiers, counterfactual replay with attribution, guards, a benchmark runner, and a local dashboard. P9 adds release readiness and the public demo; P10 prepares the hackathon submission materials in `docs/submission/`.
 
 ## Non-goals
 
