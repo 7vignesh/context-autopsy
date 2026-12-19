@@ -29,6 +29,7 @@ import {
   FOSSEL_SOURCE_REVISION,
   FOSSEL_SUSPECTED_REVISION_ID,
   FOSSEL_VERIFICATION,
+  FOSSEL_VERIFIER_REVISION,
   buildFosselCaseStudy,
   loadFosselCaseStudy,
   runFosselCaseStudyDemo,
@@ -81,6 +82,17 @@ describe("P11 Fossel case-study configuration", () => {
     const { config, loaded, controlLoaded } = loadFosselCaseStudy(REPO_ROOT);
     expect(config.issue).toBe(184);
     expect(config.source.revision).toBe(FOSSEL_SOURCE_REVISION);
+    expect(config.fixtureHash).toBe(
+      "e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5",
+    );
+    expect(config.taskSha256).toBe(
+      "bcd4f2499c2c5fb53c7b2a78c6f324f3be573e952e006bf94d226cc20ca2960c",
+    );
+    expect(config.verifier).toEqual({
+      version: "1.0.0",
+      revision: FOSSEL_VERIFIER_REVISION,
+      specSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
     expect(config.source.license).toBe("MIT");
     expect(config.model).toEqual({ provider: "google", model: "gemini-3.1-flash-lite" });
     expect(config.conditions.map((c) => [c.id, c.type, c.revisionId])).toEqual([
@@ -221,45 +233,208 @@ describe("independent verifier on the Fossel fixture", () => {
     "src/lib/hook.ts": readFixture("src/lib/hook.ts"),
     "src/cli.ts": readFixture("src/cli.ts"),
   };
-  const withFix = (apply: "both" | "hook" | "cli" | "none") => {
-    const hook =
-      apply === "both" || apply === "hook"
-        ? original["src/lib/hook.ts"].replace(
-            FOSSEL_SIMULATED_FIX.hook.oldText,
-            FOSSEL_SIMULATED_FIX.hook.newText,
-          )
-        : original["src/lib/hook.ts"];
-    const cli =
-      apply === "both" || apply === "cli"
-        ? original["src/cli.ts"].replace(
-            FOSSEL_SIMULATED_FIX.cli.oldText,
-            FOSSEL_SIMULATED_FIX.cli.newText,
-          )
-        : original["src/cli.ts"];
-    return { "src/lib/hook.ts": hook, "src/cli.ts": cli };
+  const apply = (source: string, edit: { oldText: string; newText: string }): string => {
+    expect(source).toContain(edit.oldText);
+    return source.replace(edit.oldText, edit.newText);
   };
+  const replaceOnce = (source: string, oldText: string, newText: string): string => {
+    expect(source, oldText).toContain(oldText);
+    return source.replace(oldText, newText);
+  };
+  const hookFixed = apply(original["src/lib/hook.ts"], FOSSEL_SIMULATED_FIX.hook);
+  const cliFixed = apply(original["src/cli.ts"], FOSSEL_SIMULATED_FIX.cli);
+  const cliGuardBlock = "    if (!payload || isStopHookActive(payload)) {\n      return;\n    }";
+  const cliPayloadLine = "    const payload = parseHookPayload(raw);";
+  const withFix = (mode: "both" | "hook" | "cli" | "none") => ({
+    "src/lib/hook.ts": mode === "both" || mode === "hook" ? hookFixed : original["src/lib/hook.ts"],
+    "src/cli.ts": mode === "both" || mode === "cli" ? cliFixed : original["src/cli.ts"],
+  });
+  const verdict = (files: { "src/lib/hook.ts": string; "src/cli.ts": string }) =>
+    verify(FOSSEL_VERIFICATION, original, files);
+  const withCliGuard = (guard: string, tail = "\n    initDb(resolveDbPath());") =>
+    verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": cliFixed.replace(
+        "    if (!payload || isStopHookActive(payload)) {\n      return;\n    }\n    initDb(resolveDbPath());",
+        `${guard}${tail}`,
+      ),
+    });
+  const withHook = (hook: string) => verdict({ "src/lib/hook.ts": hook, "src/cli.ts": cliFixed });
 
-  it("passes the two-file fix and fails the original, each partial fix and unrelated edits", () => {
-    expect(withFix("both")["src/lib/hook.ts"]).not.toBe(original["src/lib/hook.ts"]);
-    expect(withFix("both")["src/cli.ts"]).not.toBe(original["src/cli.ts"]);
-    expect(verify(FOSSEL_VERIFICATION, original, withFix("both")).result).toBe("PASS");
-    const unchanged = verify(FOSSEL_VERIFICATION, original, original);
-    expect(unchanged.result).toBe("FAIL");
-    expect(unchanged.failureCategories).toEqual(
+  it("accepts the reference historical fix and reasonable supported equivalents", () => {
+    expect(verdict(withFix("both")).result).toBe("PASS");
+    expect(
+      withCliGuard(
+        "    if (payload === null) {\n      return;\n    }\n    if (isStopHookActive(payload)) {\n      return;\n    }",
+        "\n    initDb(resolveDbPath());",
+      ).result,
+    ).toBe("PASS");
+    expect(
+      withCliGuard(
+        "    if (payload == null) return;\n    if (isStopHookActive(payload)) return;",
+        "\n    initDb(resolveDbPath());",
+      ).result,
+    ).toBe("PASS");
+    // Parser variant with a temporary variable and an explicit ?? null.
+    const hookTemp = apply(hookFixed, {
+      oldText: "    return asRecord(JSON.parse(raw));",
+      newText: "    const parsed: unknown = JSON.parse(raw);\n    return asRecord(parsed) ?? null;",
+    });
+    expect(withHook(hookTemp).result).toBe("PASS");
+    // Zero-length check written as !raw with braces.
+    const hookBang = apply(hookFixed, {
+      oldText: "  if (raw.length === 0) {\n    return {};\n  }",
+      newText: "  if (!raw) {\n    return {};\n  }",
+    });
+    expect(withHook(hookBang).result).toBe("PASS");
+  });
+
+  it("rejects the original, either half-fix and unrelated edits", () => {
+    expect(verdict(withFix("none")).result).toBe("FAIL");
+    expect(verdict(withFix("none")).failureCategories).toEqual(
       expect.arrayContaining(["wrong_signature", "missing_required_pattern"]),
     );
-    expect(verify(FOSSEL_VERIFICATION, original, withFix("hook")).failureCategories).toContain(
-      "missing_required_pattern",
-    );
-    expect(verify(FOSSEL_VERIFICATION, original, withFix("cli")).failureCategories).toContain(
-      "wrong_signature",
-    );
-    expect(
-      verify(FOSSEL_VERIFICATION, original, {
-        ...withFix("both"),
-        "src/extra.ts": "export const x = 1;\n",
-      }).failureCategories,
-    ).toContain("unrelated_change");
+    expect(verdict(withFix("hook")).result).toBe("FAIL");
+    expect(verdict(withFix("cli")).result).toBe("FAIL");
+    const extra = { ...withFix("both"), "src/extra.ts": "export const x = 1;" } as unknown as {
+      "src/lib/hook.ts": string;
+      "src/cli.ts": string;
+    };
+    expect(verdict(extra).failureCategories).toContain("unrelated_change");
+  });
+
+  it("rejects unsupported CLI control-flow shapes that previously false-passed", () => {
+    const fixedGuard = "    if (!payload || isStopHookActive(payload)) {\n      return;\n    }";
+    const cases: [string, string][] = [
+      ["unconditional return before the guard", `    return;\n${fixedGuard}`],
+      [
+        "guard inside a dead conditional",
+        "    if (false) {\n      if (!payload) return;\n    }\n    if (isStopHookActive(payload)) return;",
+      ],
+      [
+        "guard inside a nested helper",
+        "    const helper = (payload: unknown) => {\n      if (!payload || isStopHookActive(payload)) return;\n    };\n    void helper;",
+      ],
+      [
+        "guard on an unrelated variable",
+        "    const other = payload;\n    if (!other) return;\n    if (isStopHookActive(payload)) return;",
+      ],
+      [
+        "shadowed payload variable",
+        "    if (!payload) return;\n    {\n      const payload = { stop_hook_active: false };\n      if (!payload) return;\n    }\n    if (isStopHookActive(payload)) return;",
+      ],
+      [
+        "conditional return inside the null guard",
+        "    if (!payload) {\n      if (eventArg) return;\n    }\n    if (isStopHookActive(payload)) return;",
+      ],
+      [
+        "guardCallee before the null check",
+        "    if (isStopHookActive(payload) || !payload) return;",
+      ],
+      [
+        "guard then unconditional return before initDb",
+        `    if (!payload || isStopHookActive(payload)) return;\n    return;`,
+      ],
+    ];
+    for (const [label, guard] of cases) {
+      const result = withCliGuard(guard);
+      expect(result.result, label).toBe("FAIL");
+    }
+    const initBefore = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": replaceOnce(
+        cliFixed,
+        `${cliGuardBlock}\n    initDb(resolveDbPath());`,
+        `    initDb(resolveDbPath());\n${cliGuardBlock}`,
+      ),
+    });
+    expect(initBefore.result).toBe("FAIL");
+    expect(initBefore.failureCategories).toContain("missing_required_pattern");
+    const useBeforeDeclaration = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": replaceOnce(
+        replaceOnce(cliFixed, `${cliPayloadLine}\n`, ""),
+        cliGuardBlock,
+        `    if (!payload) return;\n${cliPayloadLine}\n    if (isStopHookActive(payload)) return;`,
+      ),
+    });
+    expect(useBeforeDeclaration.result).toBe("FAIL");
+    const conditionalInitBeforeGuard = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": replaceOnce(
+        cliFixed,
+        cliPayloadLine,
+        `${cliPayloadLine}\n    if (eventArg) initDb(resolveDbPath());`,
+      ),
+    });
+    expect(conditionalInitBeforeGuard.result).toBe("FAIL");
+    const finallyBlock = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": replaceOnce(
+        cliFixed,
+        "  } catch {\n    // Fail open: no stdout, no non-zero exit.\n  }",
+        "  } catch {\n    // Fail open: no stdout, no non-zero exit.\n  } finally {\n    // cleanup\n  }",
+      ),
+    });
+    expect(finallyBlock.result).toBe("FAIL");
+    const unsupportedLoop = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": replaceOnce(
+        cliFixed,
+        cliPayloadLine,
+        `${cliPayloadLine}\n    while (eventArg) {\n      break;\n    }`,
+      ),
+    });
+    expect(unsupportedLoop.result).toBe("FAIL");
+    const reassigned = verdict({
+      "src/lib/hook.ts": hookFixed,
+      "src/cli.ts": cliFixed.replace(
+        "    initDb(resolveDbPath());",
+        "    if (!payload) return;\n    payload = null as never;\n    initDb(resolveDbPath());",
+      ),
+    });
+    expect(reassigned.result).toBe("FAIL");
+  });
+
+  it("rejects unsupported parser implementations", () => {
+    const hook = (body: string) =>
+      `${original["src/lib/hook.ts"].slice(0, original["src/lib/hook.ts"].indexOf("export function parseHookPayload"))}export function parseHookPayload(raw: string): Record<string, unknown> | null {\n${body}\n}\n`;
+    const cases: [string, string][] = [
+      ["always returns null", "  return null;"],
+      [
+        "returns null for zero-length input",
+        "  if (raw.length === 0) return null;\n  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      ],
+      [
+        "catch returns an empty object",
+        "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { return {}; }",
+      ],
+      [
+        "object fallback on malformed input",
+        "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)) ?? {}; } catch { return null; }",
+      ],
+      [
+        "whitespace guard accepts whitespace as empty",
+        "  if (!raw.trim()) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      ],
+      [
+        "no zero-length guard",
+        "  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      ],
+      [
+        "cast accepts arrays and scalars",
+        "  if (raw.length === 0) return {};\n  try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }",
+      ],
+      [
+        "conditional catch return",
+        "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { if (raw) return null; return {}; }",
+      ],
+      [
+        "no try/catch for JSON.parse",
+        "  if (raw.length === 0) return {};\n  return asRecord(JSON.parse(raw));",
+      ],
+    ];
+    for (const [label, body] of cases) expect(withHook(hook(body)).result, label).toBe("FAIL");
   });
 
   it("never executes the code it judges", () => {

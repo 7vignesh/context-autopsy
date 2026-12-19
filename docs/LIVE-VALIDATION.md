@@ -261,7 +261,9 @@ Preparation only: no live request, Sentry event or experiment run has been made 
 separate, predeclared protocol (selected public Fossel issue #184, frozen fixture and context
 conditions, three-condition 16-run schedule, combined 96-request ceiling, opt-in pacing at 8
 requests per minute and exact live command) is in [FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md).
-Live execution (P11B) awaits explicit approval. The P9B record below is unchanged.
+Live execution (P11B) awaits fresh explicit approval after the pre-live verifier-hardening
+amendment (revision `p11-hardened-1`, documented in the protocol). The P9B record below is
+unchanged.
 
 ## Existing live evidence
 

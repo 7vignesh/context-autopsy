@@ -1,9 +1,10 @@
 # P11 Fossel real-world case study (preparation and predeclared protocol)
 
-Status: **P11A preparation complete; P11B live execution not started and awaiting explicit approval.**
-No live model request, no Sentry event, no billing change and no real-code execution were made in
-P11A. Everything described here is either committed configuration/fixture data or **SIMULATED /
-OFFLINE** validation. Branch: `feat/p11-fossel-case-study`.
+Status: **P11A preparation complete (including the 2026-12-20 verifier hardening amendment);
+P11B live execution not started and awaiting fresh explicit approval.** No live model request, no
+Sentry event, no billing change and no real-code execution were made in P11A or during the P11B
+preflight. Everything described here is either committed configuration/fixture data or
+**SIMULATED / OFFLINE** validation. Branch: `feat/p11-fossel-case-study` (draft PR #16).
 
 This milestone exists only to prepare a controlled, repeated real-model case study on a task
 derived from the maintainer's public Fossel project. It does not redesign Context Autopsy, change
@@ -48,6 +49,7 @@ make the model succeed or fail.
   `e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5`).
 - Files: `fixture.json`, `LICENSE.txt`, `PROVENANCE.md`, `src/lib/hook.ts`, `src/cli.ts`.
 - Nothing is executed. The workspace tools only read/search/patch, and the verifier only parses.
+- The fixture is unchanged by the 2026-12-20 verifier hardening amendment.
 
 ## 2. Task and independent verification
 
@@ -63,21 +65,69 @@ Task instructions (hash
 > when the payload is null or when `isStopHookActive(payload)` is true. Keep valid object payloads,
 > event validation and normal recall unchanged. Modify only `src/lib/hook.ts` and `src/cli.ts`.
 
-Independent verification (`FOSSEL_VERIFICATION`, verifier `1.0.0`, static parse only):
+Independent verification (`FOSSEL_VERIFICATION`, historical verifier semantics `1.0.0`,
+case-study verifier revision **`p11-hardened-1`**, static parse only):
 
-| Check                  | What it verifies (AST only; never executes code)                                                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `only-targets-changed` | Every fixture file is unchanged except `src/lib/hook.ts` and `src/cli.ts`; no file added or removed.                                                                                                                |
-| `sources-parse`        | Both files have no TypeScript syntax errors.                                                                                                                                                                        |
-| `parse-hook-payload`   | Exported `parseHookPayload(raw: string)` returns `Record<string, unknown> \| null`, calls `JSON.parse`/`asRecord` in a return, and returns a value.                                                                 |
-| `run-hook-command`     | Exported `runHookCommand(eventArg: string): Promise<void>` calls `parseHookPayload`, `isStopHookActive` and `initDb`, and has a null-guarded early `return` for `payload` before `initDb` (`early_return_if_null`). |
+| Check                  | What it verifies (AST and conservative intra-procedural control flow only; never executes code)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `only-targets-changed` | Every fixture file is unchanged except `src/lib/hook.ts` and `src/cli.ts`; no file added or removed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `sources-parse`        | Both files have no TypeScript syntax errors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `parse-hook-payload`   | Exported `parseHookPayload(raw: string)` returns `Record<string, unknown> \| null`, has a supported zero-length guard that reliably returns `{}` (for example `raw.length === 0`, `raw === ""`, `!raw`, `!raw.length`, `raw.length < 1`), followed by a `try`/`catch` whose final try return is `asRecord(JSON.parse(raw))` (or `asRecord(parsed)` after a local `JSON.parse(raw)`, optionally `?? null`) and whose catch reliably returns `null` with no `finally`. Rejects always-null, whitespace-trimming, casts that accept arrays/scalars, object fallbacks and conditional catch returns (`json_object_or_null`). |
+| `run-hook-command`     | Exported `runHookCommand(eventArg: string): Promise<void>` declares `payload` exactly once on a reachable path from `parseHookPayload(...)` with its input traced to `readStdin()`, has a reachable null check of that exact variable with a reliable bare `return;` before any direct `initDb` call on the continuing path, keeps the `isStopHookActive(payload)` guard reachable after the null check (combined in the same `                                                                                                                                                                                          |     | ` guard or as a following early-return guard), and does not reassign or shadow the variable (`early_return_if_null`). |
 
-`early_return_if_null` is an additive verifier body rule introduced for this milestone (it checks
-an `if` condition testing the named identifier against null/undefined/falsiness, a `return` in its
-then-branch, and that listed calls appear after it). Existing verifier checks, scenarios, results
-and `VERIFIER_VERSION` are unchanged. The verifier's existing limitation still applies: it checks
-shape, not runtime behavior, and it never runs model output. Offline tests confirm that the old
-code fails, each half-fix fails, an unrelated edit fails, and the reference two-file fix passes.
+`early_return_if_null` and `json_object_or_null` are additive verifier body rules introduced for
+this milestone; existing verifier checks, historical scenarios, results, benchmark artifacts and
+`VERIFIER_VERSION` (`1.0.0`) are unchanged. The case-study verification spec is fingerprinted in
+`experiments/fossel-hook-input/config.json` under `verifier`:
+`version: "1.0.0"`, `revision: "p11-hardened-1"`, `specSha256`:
+`35ab5db97087c6e9650d6be10efe3d136f31a15aef2ecf4a89382dd63af211af`.
+
+The rules are deliberately conservative, not a general static analyzer. Supported CLI shapes are
+the reference combined guard `if (!payload || isStopHookActive(payload)) return;` (with or without
+braces), explicit null/loose-null guard with a separate `isStopHookActive(payload)` guard, a plain
+variable declaration from `parseHookPayload(raw)` (or from an input variable initialized from
+`readStdin()`), a final direct `initDb(...)` call on the continuing path, and an own-scope function
+body without `finally`, nested `try`, loops, `switch`, `with` or unsupported conditional guards.
+Unsupported or ambiguous structures fail closed rather than pass. Adversarial tests reject:
+unconditional return before the guard; guard in a dead branch; guard inside a nested helper;
+unrelated variable; shadowed or reassigned variable; `initDb` before the guard (including in a
+conditional branch); guardCallee before the null check; conditional return in the guard branch;
+declaration or use order violations; `finally` overrides; unsupported loops; original pre-fix code;
+either half-fix; parser implementations that always return null, accept malformed input, trim
+whitespace as empty, cast arrays/scalars, omit the try/catch, or conditionally return from catch.
+
+Remaining limits: the verifier is static and parse-only. It does not type-check, execute, import
+or test model code, and it cannot prove runtime correctness, memory-safety, absence of every
+possible obfuscated control flow, or real model behavior. A PASS means the final files conform to
+the supported structural patterns above and the three checks; it is not a semantic verdict. Only
+the two named exported functions are structurally analyzed; other code in the two editable files
+(such as the helper `asRecord` or the stdin reader) is checked only for file preservation and
+syntax, not behavior. The offline demo and tests never execute the fixture.
+
+### Protocol amendment before any live observation (2026-12-20)
+
+The first P11B preflight review found obvious false positives in the initial P11A
+`early_return_if_null` and in the initial parser checks, before any live request, Sentry event or
+experiment observation existed. This hardening pass corrected them on draft PR #16:
+
+- `early_return_if_null` now requires reachable own-scope control flow, variable origin from
+  `parseHookPayload` fed by `readStdin`, a reliable null-path return, a reachable `isStopHookActive`
+  guard after it, `initDb` only after it, and rejects nested functions, dead branches, shadowing,
+  reassignment, conditional returns, unsupported statements and `finally` overrides.
+- `parse-hook-payload` now uses the conservative `json_object_or_null` rule instead of loose call
+  presence checks, so always-null and malformed-accepting implementations cannot pass.
+- The task instructions (sha256 `bcd4f2499c2c5fb53c7b2a78c6f324f3be573e952e006bf94d226cc20ca2960c`),
+  historical fixture (sha256 `e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5`),
+  context items, three conditions, 5 repetitions, seed/schedule, budgets and the 96-request
+  combined ceiling are **unchanged**. Only the verification checks changed, so the sealed scenario
+  and matched-control hashes were regenerated: scenario
+  `8868e62eda028d3666c272d83a46bb25adb917bc8347bac7aed1f0ac4af38f79`, control
+  `e101c8f8fbc08011b0993f697e4686a852046bf2cebba9b5cc28ac9f303cbe44`. The config now records the
+  verifier revision and spec fingerprint above.
+- Because zero live observations existed when the defect was found and corrected, the amendment
+  cannot be outcome-dependent tuning. The previous P11A hashes and initial verifier are superseded
+  only for this prepared case study; historical verifier versions/semantics and all earlier
+  benchmark artifacts remain untouched. Fresh approval is required before P11B.
 
 ## 3. Three-condition experiment
 
@@ -157,9 +207,15 @@ context. Conditions are predeclared by revision ID; candidate suspicion is not u
 - Separate generated configuration: `experiments/fossel-hook-input/config.json` (plus
   `scenario.json` and `control-scenario.json`). These are generated from
   `packages/autopsy/src/case-study/fossel.ts` by `pnpm case-study:build`; tests check the committed
-  files match the builder and refuse drift. Generated hashes: scenario
-  `072eea8d51610b8f6fef460b7fec4abfa80c295de997ddd8a55e182373db4cf0`, control
-  `be745725897525cc747eaf9c4c0838fc57755671992cebd39c463aa866a5eff6`.
+  files match the builder and refuse drift. Current generated hashes (protocol amendment before
+  live observation): scenario
+  `8868e62eda028d3666c272d83a46bb25adb917bc8347bac7aed1f0ac4af38f79`, control
+  `e101c8f8fbc08011b0993f697e4686a852046bf2cebba9b5cc28ac9f303cbe44`, fixture
+  `e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5`, task
+  `bcd4f2499c2c5fb53c7b2a78c6f324f3be573e952e006bf94d226cc20ca2960c`; verifier revision
+  `p11-hardened-1`, verification spec sha256
+  `35ab5db97087c6e9650d6be10efe3d136f31a15aef2ecf4a89382dd63af211af`; `config.json` file sha256
+  `c0e012f49fb1005a10412adb1380ef190942a708a169367acbfa2e43dbd3852e`.
 - Isolated database: live runs require an explicit new `--db` file (planned:
   `.context-autopsy/p11-fossel/experiment.db`). The command refuses an existing file and refuses
   the shared default database. No existing database, benchmark scenario, result or seed is read or
@@ -224,10 +280,13 @@ and never a failure rate. It verifies:
 
 Automated tests cover the pacer (spacing, rolling-window check, serialized concurrency, abort
 without a slot), runner integration (pacing at the model boundary, shared pacer across runs,
-timeout during pacing), storage round-trip/migration, verifier pass/fail cases, configuration
-drift refusal, dry-run/preflight refusal without credentials or database, fake-model live
-orchestration of all 16 runs under one pacer and the 96 ceiling, provider-failure stop, and the
-offline demo.
+timeout during pacing), storage round-trip/migration, configuration drift refusal, dry-run/preflight
+refusal without credentials or database, fake-model live orchestration of all 16 runs under one
+pacer and the 96 ceiling, provider-failure stop, the offline demo, and the full adversarial
+verifier matrix: original pre-fix code, either half-fix, unreachable/dead/nested/conditional guards,
+unrelated/shadowed/reassigned variables, `initDb` before the guard, guardCallee ordering,
+conditional or unreachable returns, `finally` overrides, unsupported loops, always-null and
+malformed-accepting parser implementations, plus reference and equivalent supported fixes.
 
 ## 6. Predeclared P11B execution, stop rules and interpretation
 
@@ -327,7 +386,7 @@ CONTEXT_AUTOPSY_MODE=local CONTEXT_AUTOPSY_DB="/absolute/path/to/.context-autops
 - Free-tier quotas and provider limits apply; billed cost is not measured. A single run or any
   stopped experiment yields no semantic or causal conclusion. Sentry ingestion is manual.
 
-## 10. Files added or changed in P11A
+## 10. Files added or changed in P11A (including the pre-live hardening amendment)
 
 - Fixture: `benchmarks/fixtures/fossel-hook-input/` (`fixture.json`, `LICENSE.txt`, `PROVENANCE.md`,
   `src/lib/hook.ts`, `src/cli.ts`); `benchmarks/fixtures/README.md` updated.
@@ -338,7 +397,8 @@ CONTEXT_AUTOPSY_MODE=local CONTEXT_AUTOPSY_DB="/absolute/path/to/.context-autops
 - Pacing: `packages/agent/src/pacing.ts`, `pacing.test.ts`; wiring in `runner.ts`, `runtime.ts`,
   `errors.ts`, `index.ts`; threading through `lab/runner.ts`, `replay/replay-run.ts`,
   `replay/investigation.ts`, `replay/conduct.ts`, `replay/persist.ts`.
-- Verifier additive rule: `packages/verifier/src/spec.ts`, `ast.ts`, `verify.ts`, `verify.test.ts`.
+- Verifier additive rules (hardened in the pre-live amendment): `packages/verifier/src/spec.ts`,
+  `ast.ts`, `verify.ts`, `verify.test.ts`.
 - Storage migration 8 (pacing columns): `packages/storage/src/migrations.ts`, `lab-store.ts`,
   `investigation-store.ts`, tests.
 - Scripts: `scripts/case-study-build.ts`, `scripts/demo-fossel.ts`, `scripts/lab-case-study.ts`,

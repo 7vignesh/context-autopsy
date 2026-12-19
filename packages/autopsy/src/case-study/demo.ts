@@ -132,6 +132,9 @@ export async function runFosselCaseStudyDemo(
   out(
     `Fixture: ${config.source.repository} @ ${config.source.revision} (tag ${config.source.tag}, ${config.source.license} license)`,
   );
+  out(
+    `Verifier: ${config.verifier.version} (hardened revision ${config.verifier.revision}), verification spec sha256 ${config.verifier.specSha256}`,
+  );
   out(`Fixture sha256: ${config.fixtureHash}`);
   out(
     `Scenario ${config.scenarioId} (${loaded.scenario.hashes.scenario}); control ${config.controlScenarioId} (${config.controlScenarioHash})`,

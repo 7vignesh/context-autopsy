@@ -87,20 +87,9 @@
         {
           "body": [
             {
-              "callees": [
-                "parse"
-              ],
-              "kind": "calls"
-            },
-            {
-              "callees": [
-                "asRecord"
-              ],
-              "inReturn": true,
-              "kind": "calls"
-            },
-            {
-              "kind": "returns_value"
+              "helper": "asRecord",
+              "kind": "json_object_or_null",
+              "parameter": "raw"
             }
           ],
           "file": "src/lib/hook.ts",
@@ -116,29 +105,14 @@
         {
           "body": [
             {
-              "callees": [
-                "parseHookPayload"
-              ],
-              "kind": "calls"
-            },
-            {
-              "callees": [
-                "isStopHookActive"
-              ],
-              "kind": "calls"
-            },
-            {
               "before": [
                 "initDb"
               ],
+              "guardCallee": "isStopHookActive",
               "identifier": "payload",
+              "initializedFrom": "parseHookPayload",
+              "inputCall": "readStdin",
               "kind": "early_return_if_null"
-            },
-            {
-              "callees": [
-                "initDb"
-              ],
-              "kind": "calls"
             }
           ],
           "file": "src/cli.ts",
@@ -157,7 +131,7 @@
   },
   "hashes": {
     "corpus": "9647c1c4e2f01201a297978f428b82a5f1cedd2dbb1f7accfc5e8874a27ce810",
-    "scenario": "be745725897525cc747eaf9c4c0838fc57755671992cebd39c463aa866a5eff6"
+    "scenario": "e101c8f8fbc08011b0993f697e4686a852046bf2cebba9b5cc28ac9f303cbe44"
   },
   "id": "fossel-hook-input-control",
   "retrieval": {

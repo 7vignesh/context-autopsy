@@ -189,6 +189,9 @@ export async function runFosselCaseStudy(
   out(
     `  source revision  ${config.source.repository} @ ${config.source.revision} (${config.source.tag}, ${config.source.license})`,
   );
+  out(
+    `  verifier         ${config.verifier.version} (${config.verifier.revision}), spec sha256 ${config.verifier.specSha256}`,
+  );
   out(`  fixture hash     ${config.fixtureHash}`);
   out(`  scenario         ${config.scenarioId}  ${config.scenarioHash}`);
   out(`  matched control  ${config.controlScenarioId}  ${config.controlScenarioHash}`);

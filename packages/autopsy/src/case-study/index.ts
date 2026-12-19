@@ -35,6 +35,7 @@ export {
   FOSSEL_TASK_INSTRUCTIONS,
   FOSSEL_TELEMETRY_ID,
   FOSSEL_VERIFICATION,
+  FOSSEL_VERIFIER_REVISION,
   buildFosselCaseStudy,
   fosselConditionsSpec,
   loadFosselCaseStudy,

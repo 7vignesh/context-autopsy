@@ -1,6 +1,7 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ContextItemInput } from "@context-autopsy/context";
+import { VERIFIER_VERSION } from "@context-autopsy/verifier";
 import type { VerificationSpec } from "@context-autopsy/verifier";
 import { scenarioFileText, loadScenarioFile, validateCatalog } from "../lab/load.js";
 import type { LoadedScenario } from "../lab/load.js";
@@ -10,6 +11,8 @@ import { planInvestigation } from "../replay/plan.js";
 import type { PlannedRun } from "../replay/plan.js";
 
 export const FOSSEL_CASE_STUDY_SCHEMA_VERSION = 1;
+/** Identifies the hardened static verifier rules used to judge the P11 case study. */
+export const FOSSEL_VERIFIER_REVISION = "p11-hardened-1";
 export const FOSSEL_CASE_STUDY_ID = "p11-fossel-hook-input";
 export const FOSSEL_ISSUE = 184;
 export const FOSSEL_SOURCE_REPOSITORY = "https://github.com/7vignesh/fossel";
@@ -149,11 +152,7 @@ export const FOSSEL_VERIFICATION: VerificationSpec = {
       paramCount: 1,
       paramTypes: ["string"],
       returnType: "Record<string, unknown> | null",
-      body: [
-        { kind: "calls", callees: ["parse"] },
-        { kind: "calls", callees: ["asRecord"], inReturn: true },
-        { kind: "returns_value" },
-      ],
+      body: [{ kind: "json_object_or_null", parameter: "raw", helper: "asRecord" }],
     },
     {
       id: "run-hook-command",
@@ -164,10 +163,14 @@ export const FOSSEL_VERIFICATION: VerificationSpec = {
       paramTypes: ["string"],
       returnType: "Promise<void>",
       body: [
-        { kind: "calls", callees: ["parseHookPayload"] },
-        { kind: "calls", callees: ["isStopHookActive"] },
-        { kind: "early_return_if_null", identifier: "payload", before: ["initDb"] },
-        { kind: "calls", callees: ["initDb"] },
+        {
+          kind: "early_return_if_null",
+          identifier: "payload",
+          initializedFrom: "parseHookPayload",
+          inputCall: "readStdin",
+          guardCallee: "isStopHookActive",
+          before: ["initDb"],
+        },
       ],
     },
   ],
@@ -226,6 +229,11 @@ export interface FosselCaseStudyConfig {
   readonly controlScenarioHash: string;
   readonly fixtureHash: string;
   readonly taskSha256: string;
+  readonly verifier: {
+    readonly version: string;
+    readonly revision: string;
+    readonly specSha256: string;
+  };
   readonly conditions: readonly FosselCaseStudyCondition[];
   readonly repetitions: number;
   readonly seed: string;
@@ -403,6 +411,11 @@ export function buildFosselCaseStudy(root: string): BuiltFosselCaseStudy {
     controlScenarioHash: controlScenario.hashes.scenario,
     fixtureHash: fixtureHashValue,
     taskSha256: sha256Hex(FOSSEL_TASK_INSTRUCTIONS),
+    verifier: {
+      version: VERIFIER_VERSION,
+      revision: FOSSEL_VERIFIER_REVISION,
+      specSha256: sha256Hex(canonicalJson(FOSSEL_VERIFICATION)),
+    },
     conditions: FOSSEL_CONDITIONS,
     repetitions: FOSSEL_REPETITIONS,
     seed: FOSSEL_SEED,
