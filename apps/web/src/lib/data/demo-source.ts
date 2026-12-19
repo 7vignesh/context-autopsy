@@ -1,27 +1,61 @@
+import "server-only";
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { parseDataset, toSummary } from "@context-autopsy/dashboard-schema";
 import type { DashboardDataset } from "@context-autopsy/dashboard-schema";
+import committedDataset from "../../../data/demo-dataset.json";
+import { demoDatasetOverride } from "./mode.js";
 import type { DataSource, Failure, Loaded, SourceInfo } from "./types.js";
 
 /**
- * Demo mode: a versioned, sanitized dataset in a JSON file. It uses no database, no environment
- * secret and no model. The file is read on the server and checked against the schema.
+ * Demo mode: a versioned, sanitized dataset. The committed dataset is bundled into the server build
+ * from apps/web/data/demo-dataset.json, so a production deployment needs no runtime file next to
+ * it. A developer or test may point at another file with CONTEXT_AUTOPSY_DEMO_DATASET, except in a
+ * public demo deployment, which always serves the committed dataset. It uses no database, no
+ * environment secret and no model.
  */
 
 const ID = /^inv_[0-9a-f-]{36}$/;
 
-function datasetPath(): string {
-  const override = process.env["CONTEXT_AUTOPSY_DEMO_DATASET"];
-  if (override !== undefined && override !== "")
-    return isAbsolute(override) ? override : resolve(process.cwd(), override);
-  return join(process.cwd(), "data", "demo-dataset.json");
+function fromFile(path: string): Loaded<DashboardDataset> {
+  try {
+    const parsed = parseDataset(JSON.parse(readFileSync(path, "utf8")));
+    return parsed.ok
+      ? { ok: true, value: parsed.dataset }
+      : {
+          ok: false,
+          error: {
+            kind: parsed.reason === "unsupported_version" ? "unsupported_version" : "invalid",
+            message: parsed.message,
+          },
+        };
+  } catch {
+    return {
+      ok: false,
+      error: { kind: "invalid", message: "The demonstration dataset is not valid JSON." },
+    };
+  }
 }
+
+const bundled: Loaded<DashboardDataset> = (() => {
+  const parsed = parseDataset(committedDataset);
+  return parsed.ok
+    ? { ok: true, value: parsed.dataset }
+    : {
+        ok: false,
+        error: {
+          kind: parsed.reason === "unsupported_version" ? "unsupported_version" : "invalid",
+          message: parsed.message,
+        },
+      };
+})();
 
 let cache: { path: string; mtime: number; result: Loaded<DashboardDataset> } | undefined;
 
 function load(): Loaded<DashboardDataset> {
-  const path = datasetPath();
+  const override = demoDatasetOverride(process.env);
+  if (override === undefined) return bundled;
+  const path = isAbsolute(override) ? override : resolve(process.cwd(), override);
   let mtime: number;
   try {
     mtime = statSync(path).mtimeMs;
@@ -32,24 +66,7 @@ function load(): Loaded<DashboardDataset> {
     };
   }
   if (cache !== undefined && cache.path === path && cache.mtime === mtime) return cache.result;
-  let result: Loaded<DashboardDataset>;
-  try {
-    const parsed = parseDataset(JSON.parse(readFileSync(path, "utf8")));
-    result = parsed.ok
-      ? { ok: true, value: parsed.dataset }
-      : {
-          ok: false,
-          error: {
-            kind: parsed.reason === "unsupported_version" ? "unsupported_version" : "invalid",
-            message: parsed.message,
-          },
-        };
-  } catch {
-    result = {
-      ok: false,
-      error: { kind: "invalid", message: "The demonstration dataset is not valid JSON." },
-    };
-  }
+  const result = fromFile(path);
   cache = { path, mtime, result };
   return result;
 }
