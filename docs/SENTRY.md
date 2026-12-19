@@ -1,6 +1,6 @@
 # Sentry Agent Tracing (P1)
 
-Status: implemented, tested offline, and verified live once (see the last section).
+Status: implemented, tested offline, and verified live: the P1 smoke trace and the P9B live investigation trace were confirmed in Sentry by the maintainer (see the last section).
 
 ## What is instrumented
 
@@ -123,7 +123,7 @@ Exact-key attributes, all on the allowlist (any other key, or a value that fails
 
 Never sent: memory or correction contents, source code, paths, prompts, patches, tool arguments, revision IDs, content hashes, the seed, verifier observations or credentials. The tests send a full investigation through the real SDK with an in-memory transport and search every transmitted item for canaries (memory text, correction text, file paths, patch text, revision IDs, the scenario name, the DSN key and an API key). The DSN appears in the envelope header, as the protocol requires to address Sentry, and is not part of the items.
 
-A successful flush still does not prove ingestion. The P9B live investigation flushed its telemetry to the configured Sentry project; its ingestion is still pending confirmation by the maintainer. Trace IDs for that check are in [LIVE-VALIDATION.md](LIVE-VALIDATION.md).
+A successful flush still does not prove ingestion. The P9B live investigation flushed its telemetry to the configured Sentry project, and the maintainer later confirmed ingestion of both traces in Sentry. Trace IDs, span counts and the confirmed hierarchy are in [LIVE-VALIDATION.md](LIVE-VALIDATION.md) and in the P9B note at the end of this document.
 
 ## Context guard traces (P6)
 
@@ -196,12 +196,12 @@ What it does not guarantee:
 
 ## Status of live verification
 
-| Item                                  | Status                                  |
-| ------------------------------------- | --------------------------------------- |
-| Offline tests for all behavior above  | Passing                                 |
-| Live Gemini call with tool use        | Verified once by the maintainer (below) |
-| Trace visible in the Sentry dashboard | Confirmed by the maintainer (below)     |
-| OpenAI provider against the real API  | Not tested; construction only           |
+| Item                                  | Status                                                               |
+| ------------------------------------- | -------------------------------------------------------------------- |
+| Offline tests for all behavior above  | Passing                                                              |
+| Live Gemini call with tool use        | Verified once by the maintainer (below)                              |
+| Trace visible in the Sentry dashboard | Confirmed by the maintainer (P1 smoke; P9B live investigation below) |
+| OpenAI provider against the real API  | Not tested; construction only                                        |
 
 ### Live verification result (reported by the maintainer)
 
@@ -219,3 +219,21 @@ One live run of `pnpm smoke:agent` succeeded with `gemini-3.1-flash-lite` on the
 | Spans visible            | 5 (`agent run`, `invoke_agent`, 2 model calls, 1 tool)    |
 
 These figures come from the maintainer's run. They were not produced by an automated test in this repository, and no trace ID is recorded here. Cost was not measured. The run used the free tier, and no further live requests were needed for P1.
+
+### P9B live investigation trace (confirmed by the maintainer)
+
+The P9B live counterfactual investigation (one source run and one partial investigation, result
+insufficient evidence; see [LIVE-VALIDATION.md](LIVE-VALIDATION.md)) was the first live
+investigation sent to Sentry. Both commands reported telemetry flush `flushed`; a flush alone does
+not prove ingestion. The maintainer manually confirmed ingestion of both traces in Sentry:
+
+| Trace         | Trace ID                           | Confirmed in Sentry                                                                                   |
+| ------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Source run    | `242ace28d978433bb3c210d1852d2a98` | 16 spans                                                                                              |
+| Investigation | `9fb45eabf2b24f2c84ad9b3574638f6e` | 75 spans, 10 logs, 20 metrics, 28.28 s root duration; all five attempted replay runs share this trace |
+
+The investigation waterfall visibly confirms the custom investigation, replay, agent, model, tool
+and verification span hierarchy described for P5 and P4 above. No prompts, memory text, tool
+arguments, paths, revision IDs or credentials were expected in the trace; the confirmed counts are
+the maintainer's manual observation, not an automated assertion against the real Sentry endpoint.
+The experiment's result remains partial and insufficient evidence.

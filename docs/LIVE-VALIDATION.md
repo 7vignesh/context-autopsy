@@ -4,8 +4,11 @@ Status: **executed once on 2026-12-19 after explicit maintainer approval.** One 
 live counterfactual investigation were attempted within the approved 42-request ceiling. The
 investigation is **partial** and stopped on a provider failure (`quota_exhausted`); its result is
 **insufficient evidence** and no conclusion is drawn. Actual usage was 34 of the approved 42 model
-requests (6 source + 28 replay). Sentry ingestion of the two trace IDs below has not been confirmed
-by the maintainer yet. See [Actual results (P9B)](#actual-results-p9b-2026-12-19) below; the
+requests (6 source + 28 replay). Sentry ingestion of both trace IDs was **manually confirmed by the
+maintainer**: the source trace has 16 spans, and the investigation trace has 75 spans, 10 logs and
+20 metrics with a 28.28 s root duration; its waterfall visibly confirms the custom investigation,
+replay, agent, model, tool and verification span hierarchy. The result remains partial and
+insufficient evidence. See [Actual results (P9B)](#actual-results-p9b-2026-12-19) below; the
 predeclared plan is kept unchanged after it as the record of what was approved.
 
 No live model request or real Sentry event was made in P9A. This is exploratory evidence from one
@@ -37,7 +40,7 @@ exports.
 | Tool calls      | 5 (`list_files` 1, `read_file` 2, `apply_patch` 2)                                                                         |
 | Tokens          | 8,295 input, 239 output (provider-reported)                                                                                |
 | Latency         | 8,144 ms                                                                                                                   |
-| Telemetry flush | `flushed`; Sentry dashboard check PENDING (a flush does not prove ingestion)                                               |
+| Telemetry flush | `flushed`; ingestion later manually confirmed in Sentry (16 spans); a flush alone does not prove ingestion                 |
 
 The requested `ordersUrl` function passed every order-related check, including the check against
 hard-coded version or `/api` literals. The verified failure is the additional change to
@@ -57,7 +60,7 @@ hard-coded version or `/api` literals. The verified failure is the additional ch
 | Fidelity checks    | baseline fidelity: passed; matched settings: passed (same task, fixture, provider, model, verifier and budgets) |
 | Stop reason        | provider failure `quota_exhausted` during `remove-1#3`; nothing retried or switched; `baseline#3` was skipped   |
 | Requests           | 28 observed, 0 reserved, investigation ceiling 36                                                               |
-| Telemetry flush    | `flushed`; Sentry dashboard check PENDING                                                                       |
+| Telemetry flush    | `flushed`; ingestion later manually confirmed in Sentry (75 spans, 10 logs, 20 metrics; 28.28 s root duration)  |
 
 ### Condition-level results
 
@@ -128,8 +131,14 @@ one failed request that returned `quota_exhausted`.
   trace ID `9fb45eabf2b24f2c84ad9b3574638f6e`; the link was not opened.
 - Trace IDs for Sentry verification: source run `242ace28d978433bb3c210d1852d2a98`; investigation
   `9fb45eabf2b24f2c84ad9b3574638f6e` (all five attempted replay agent runs share the investigation
-  trace). Both commands reported telemetry flush `flushed`. Ingestion in Sentry is still PENDING
-  until the maintainer confirms both traces in Explore > Traces.
+  trace). Both commands reported telemetry flush `flushed`. A successful flush did not prove
+  ingestion, so the maintainer checked Sentry manually and confirmed both traces:
+  - Source trace (`242ace28d978433bb3c210d1852d2a98`): **16 spans**.
+  - Investigation trace (`9fb45eabf2b24f2c84ad9b3574638f6e`): **75 spans, 10 logs, 20 metrics,
+    28.28 s root duration**. The waterfall visibly confirms the custom investigation, replay,
+    agent, model, tool and verification span hierarchy.
+  - The confirmed trace counts are the maintainer's manual observation; no automated test asserts
+    against the real Sentry endpoint. The result remains partial and insufficient evidence.
 
 ### What this does and does not show
 
