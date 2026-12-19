@@ -7,7 +7,7 @@ import type { Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
 import { runScenario } from "../lab/runner.js";
 import type { ScenarioRunResult } from "../lab/runner.js";
-import { ReplayError } from "./source.js";
+import { ReplayError, scopedReplayReason } from "./source.js";
 import type { HistoricalSource, ReplayTarget } from "./source.js";
 
 export interface ReplayRunOptions {
@@ -41,6 +41,8 @@ export interface ReplayRunResult {
  */
 export async function runReplay(options: ReplayRunOptions): Promise<ReplayRunResult> {
   const { loaded, source, target } = options;
+  if (source.writeScope !== undefined)
+    throw new ReplayError("incompatible", scopedReplayReason(source.writeScope));
   if (
     loaded.scenario.id !== source.scenarioId ||
     loaded.scenario.hashes.scenario !== source.scenarioHash

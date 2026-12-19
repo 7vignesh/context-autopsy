@@ -52,7 +52,7 @@ Rules:
 Implemented in P2 as `runAgentTask` (`packages/agent/src/runtime.ts`) on top of the bounded loop in `runner.ts`.
 
 1. Validate the task (instructions, optional system instructions, fixture path) and the limits.
-2. Create a disposable workspace by copying the synthetic fixture (see SECURITY.md).
+2. Create a disposable workspace by copying the synthetic fixture, with an optional operator-defined write scope (see SECURITY.md).
 3. Build the tool registry for that workspace: `list_files`, `read_file`, `search_files`, `apply_patch`.
 4. Run the model and tool loop under a model request budget, a total token budget, a tool execution budget, and a wall-clock timeout, with cooperative cancellation. The model is injected, so tests use mocks.
 5. Collect a structured result: status, failure class, stop reason, final text, model and tool counts, per-call tool history, files changed, usage, token budget report, and verification.
@@ -65,7 +65,15 @@ Each stage runs inside the Sentry `agent run` span. Model and tool spans come fr
 
 ### Tool history
 
-Each tool call gets an index when it starts, so indices are unique and increase in start order even when parallel calls finish out of order. Calls rejected before running (invalid arguments) are indexed after the calls that started, in the order they were found.
+Each tool call gets an index when it starts, so indices are unique and increase in start order even when parallel calls finish out of order. Calls rejected before running (invalid arguments or a write outside the operator-defined write scope) are indexed after the calls that started, in the order they were found. A write-scope rejection records status `rejected` and error code `write_scope_denied`; the run continues.
+
+### Write scope and recorded metadata
+
+- `Workspace.create(fixtureDir, { writeScope })` takes an optional list of exact workspace-relative file paths. Omitted keeps the original workspace-wide behavior; `[]` makes the workspace read-only. The operator supplies the scope through `AgentTaskOptions.writeScope`, `RunScenarioOptions.writeScope` or the repeatable `lab:pilot --write-scope <path>` flag. It is never derived from a scenario, verifier spec or model output.
+- `apply_patch` keeps its original single-file interface (`path` plus `edits` or `newFileContent`); there is no multi-file batch. Within one call, all exact-match replacements are validated against an in-memory copy and written once only if every replacement, size and limit check passes; a failed replacement leaves the file unchanged. Separate tool calls are separate operations, not a transaction. A path outside the operator-defined scope is rejected with `write_scope_denied` before any filesystem access and recorded as `rejected`; tool summaries keep only the existing scalar facts (`path`, `edits`, `createsFile`).
+- `runScenario` records the operator scope in local `lab_executions.write_scope_json` (migration 7). Omitted scope is `NULL` (and absent in pre-migration rows), which reads back as `undefined`; an empty list reads back as `[]`. Historical databases remain readable read-only without the column.
+- `loadHistoricalSource` refuses a scoped source with `ReplayError("incompatible")` and a clear reason; `compareWithSource` also reports it as non-comparable, and `runReplay` / `executeInvestigation` refuse defensively. Both dry-run and live `lab:replay` refuse rather than silently replaying unrestricted. Scope metadata stays local and is never sent to Sentry.
+- `pnpm demo:write-scope` (SIMULATED / OFFLINE) runs the sealed `stale-api-version` scenario and unchanged verifier with a scripted model in three cases: default unrestricted writes, opt-in `["src/api.ts"]` scope, and a failing single-file patch that changes nothing. It uses in-memory SQLite, disposable workspaces and an in-memory telemetry transport; it is a regression of the enforcement mechanism, not a model result.
 
 ### Budgets
 
@@ -193,7 +201,7 @@ For each planted revision the run records how far it got, and nothing more:
 
 ### Storage (migration 2)
 
-`lab_executions` (scenario, telemetry ID, family, control link, scenario and fixture hashes, mode `simulated` or `live`, outcome class, fault exposure, faulty revision IDs, and the exact retrieval, selection and budget settings) and `verdicts` (verifier version, result, per-check details including expected and observed values, categories, counts, timing). Both are immutable, one execution per run, written atomically.
+`lab_executions` (scenario, telemetry ID, family, control link, scenario and fixture hashes, mode `simulated` or `live`, outcome class, fault exposure, faulty revision IDs, and the exact retrieval, selection, budget and — since migration 7 — operator write-scope settings; `NULL` means the default unrestricted writes, including historical rows) and `verdicts` (verifier version, result, per-check details including expected and observed values, categories, counts, timing). Both are immutable, one execution per run, written atomically.
 
 ## Counterfactual replay (P5)
 
@@ -249,6 +257,7 @@ Every replay gets a new run ID, a new conversation, a fresh disposable copy of t
 - Migration 3, `tool_executions`: bounded tool history. Statuses `success`, `error`, `rejected`, `cancelled`. No arguments, patches, file contents or free-text errors. Runs made before migration 3 have no tool history and none is invented.
 - Migration 4: `investigations`, `investigation_candidates`, `investigation_conditions`, `investigation_runs`, `investigation_reports`. Planned runs are written before the first run starts. Finished investigations, finished runs, conditions, candidates and reports are immutable and never deleted (triggers). Foreign keys tie runs to `agent_runs` and `assembly_snapshots`.
 - Migration 5: `investigation_leases` and the `skipped_provider_failure` run status (the runs table is rebuilt with its rows and triggers). The condition order is kept in an `ordinal` column.
+- Migration 7: `lab_executions.write_scope_json` (nullable), the local operator write-scope metadata used to refuse scoped replays. Migration 6 is the guard store described below.
 - Writes are single transactions. Repeating a state update is a no-op. A finished state cannot change.
 - **Ownership and recovery.** `begin` takes a lease for the process that runs the investigation. Every write by the owner renews it, and finishing ends it. Only the owner may write. `recoverStale` marks an investigation abandoned (running runs `interrupted`, unstarted runs `skipped_interrupted`) only when its lease has expired. A second process that finds a live lease leaves the investigation alone and reports it as skipped. Recovery writes records only: it never starts a run and never makes a request.
 - Reports are versioned (`schemaVersion`, `methodVersion`) and hashed. `verifyStoredReport` rebuilds a report from the stored rows and compares it with the stored one.
@@ -264,7 +273,9 @@ One investigation is one Sentry trace: an `investigation` span with child spans 
 ### Entry points
 
 - `pnpm demo:autopsy`: offline, SIMULATED, its own database.
+- `pnpm demo:write-scope`: offline, SIMULATED write-scope remediation regression with in-memory storage and no database file (unrestricted, opt-in scope, and a failing single-file patch). Scoped runs are recorded in local execution metadata and explicitly refused for replay.
 - `pnpm lab:replay`: dry run by default. A live run needs `--confirm-live`, an explicit `--max-total-requests`, Gemini and Sentry configuration, a live source run and the same provider and model as the source.
+- `pnpm lab:pilot`: live, one scenario, at most six model requests; an optional repeatable `--write-scope <path>` restricts writes to operator-defined files before the database or model is touched.
 
 ## Context guards (P6)
 

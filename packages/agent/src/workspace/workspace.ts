@@ -77,6 +77,34 @@ export interface CreateWorkspaceOptions {
   readonly limits?: Partial<WorkspaceLimits>;
   /** Parent directory for the temporary workspace. Defaults to the OS temp directory. */
   readonly tempParent?: string;
+  /**
+   * Operator-defined list of workspace-relative files the model may create or modify.
+   * Omitted: the existing behaviour, writes anywhere inside the workspace. An empty list: no writes.
+   * It is never derived from scenario or verifier data.
+   */
+  readonly writeScope?: readonly string[];
+}
+
+const MAX_WRITE_SCOPE_PATHS = 200;
+
+/** Normalizes the operator's write scope with the same path rules as every other workspace path. */
+function resolveWriteScope(scope: readonly string[] | undefined): ReadonlySet<string> | undefined {
+  if (scope === undefined) return undefined;
+  if (!Array.isArray(scope) || scope.length > MAX_WRITE_SCOPE_PATHS)
+    throw new WorkspaceError(
+      "invalid_request",
+      `writeScope must be a list of at most ${MAX_WRITE_SCOPE_PATHS} relative file paths`,
+    );
+  const allowed = new Set<string>();
+  for (const value of scope) {
+    if (typeof value !== "string")
+      throw new WorkspaceError("invalid_path", "writeScope entries must be relative file paths");
+    const segments = validateRelativePath(value);
+    if (segments.length === 0)
+      throw new WorkspaceError("invalid_path", "writeScope entries must name a file, not the root");
+    allowed.add(segments.join("/"));
+  }
+  return allowed;
 }
 
 const MAX_LINE_CHARS = 200;
@@ -154,15 +182,18 @@ export class Workspace {
     readonly root: string,
     private readonly parent: string,
     readonly limits: WorkspaceLimits,
+    /** Resolved allowed write paths. Undefined keeps the original unrestricted-in-workspace behaviour. */
+    private readonly writeScope: ReadonlySet<string> | undefined,
   ) {}
 
   static async create(sourceDir: string, options: CreateWorkspaceOptions = {}): Promise<Workspace> {
     const limits = resolveLimits(options.limits);
+    const writeScope = resolveWriteScope(options.writeScope);
     let workspace: Workspace;
     try {
       const parent = await realpath(options.tempParent ?? tmpdir());
       const created = await mkdtemp(join(parent, WORKSPACE_PREFIX));
-      workspace = new Workspace(await realpath(created), parent, limits);
+      workspace = new Workspace(await realpath(created), parent, limits, writeScope);
     } catch (error) {
       if (error instanceof WorkspaceError) throw error;
       throw new WorkspaceError("workspace_setup", "Could not create the temporary workspace", {
@@ -518,6 +549,13 @@ export class Workspace {
       const name = segments[segments.length - 1] ?? "";
       if (!hasAllowedExtension(name))
         throw new WorkspaceError("forbidden_type", "File type is not allowed");
+      const scopePath = segments.join("/");
+      if (this.writeScope !== undefined && !this.writeScope.has(scopePath)) {
+        throw new WorkspaceError(
+          "write_scope_denied",
+          "Writes are restricted to the operator-defined file scope",
+        );
+      }
       if (this.writes >= this.limits.maxWrites) {
         throw new WorkspaceError("limit_exceeded", "Write limit reached for this run");
       }

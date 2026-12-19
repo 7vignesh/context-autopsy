@@ -128,6 +128,7 @@ describe("pnpm lab:replay entry point (isolated databases, no network)", () => {
   const livePath = join(dir, "live-source.db");
   const simulatedPath = join(dir, "simulated-source.db");
   const stalledPath = join(dir, "stalled-source.db");
+  const scopedPath = join(dir, "scoped-source.db");
   const runIds: Record<string, string> = {};
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
@@ -149,6 +150,7 @@ describe("pnpm lab:replay entry point (isolated databases, no network)", () => {
       path: string,
       mode: "live" | "simulated",
       script: Parameters<typeof scriptedModel>[0],
+      writeScope?: readonly string[],
     ) => {
       const db = Db.open({ path });
       const result = await runScenario({
@@ -159,6 +161,7 @@ describe("pnpm lab:replay entry point (isolated databases, no network)", () => {
         mode,
         telemetry,
         resultsDb: db,
+        ...(writeScope !== undefined ? { writeScope } : {}),
       });
       db.close();
       return result.agent.runId;
@@ -170,6 +173,9 @@ describe("pnpm lab:replay entry point (isolated databases, no network)", () => {
       simulatedResponses(SCENARIO, "bad"),
     );
     runIds["stalled"] = await make(stalledPath, "live", [{ error: quotaError() }]);
+    runIds["scoped"] = await make(scopedPath, "live", simulatedResponses(SCENARIO, "bad"), [
+      "src/audit.ts",
+    ]);
   }, 120_000);
 
   const FAKE_ENV = {
@@ -239,6 +245,50 @@ describe("pnpm lab:replay entry point (isolated databases, no network)", () => {
     expect(out + r.stderr).not.toContain("3a2b3a2b");
     expect(sha(livePath)).toBe(beforeHash);
     expect(listing()).toEqual(beforeFiles);
+  }, 90_000);
+
+  it("refuses to replay a scoped source, with a clear reason, in a dry run and with --confirm-live", () => {
+    const before = sha(scopedPath);
+    const dry = replay([
+      "--db",
+      scopedPath,
+      "--run",
+      runIds["scoped"] as string,
+      "--candidate",
+      "mem-u02@1",
+    ]);
+    expect(dry.status).toBe(2);
+    expect(dry.stderr).toContain("lab:replay failed");
+    expect(dry.stderr).toContain("write scope");
+    expect(dry.stderr).toContain("not implemented");
+    expect(dry.stderr).toContain("will not be replayed as an unrestricted or comparable run");
+    expect(dry.stdout).not.toContain("LAB REPLAY: DRY RUN");
+    expect(sha(scopedPath)).toBe(before);
+
+    const live = replay(
+      [
+        "--db",
+        scopedPath,
+        "--run",
+        runIds["scoped"] as string,
+        "--candidate",
+        "mem-u02@1",
+        "--max-total-requests",
+        "60",
+        CONFIRM_FLAG,
+      ],
+      { ...FAKE_ENV, LLM_PROVIDER: "google" },
+    );
+    expect(live.status).toBe(2);
+    expect(live.stderr).toContain("write scope");
+    expect(live.stderr).toContain("not implemented");
+    expect(live.stdout).not.toContain("LIVE RUN");
+    expect(live.stdout).not.toContain("Making live model requests");
+    expect(sha(scopedPath)).toBe(before);
+
+    const listed = replay(["--db", scopedPath, "--list"]);
+    expect(listed.status).toBe(0);
+    expect(listed.stdout).toContain(runIds["scoped"] as string);
   }, 90_000);
 
   it("explains a diagnostic dry run of an inconclusive source", () => {

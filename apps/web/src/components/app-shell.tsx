@@ -15,6 +15,7 @@ export function AppShell({ info, children }: { info: SourceInfo; children: React
     <>
       <a
         href="#main"
+        tabIndex={0}
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:bg-raised focus:px-3 focus:py-2 focus:text-ink"
       >
         Skip to content

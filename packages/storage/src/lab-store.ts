@@ -29,6 +29,11 @@ export interface LabExecutionRecord {
   readonly retrieval: unknown;
   readonly selection: unknown;
   readonly budgets: unknown;
+  /**
+   * Operator-defined write scope for the run. Undefined means the default workspace-wide writes;
+   * an empty list is read-only. Local metadata only; never sent to Sentry.
+   */
+  readonly writeScope?: readonly string[] | undefined;
 }
 
 export interface VerdictRecord {
@@ -53,6 +58,15 @@ const text = (v: unknown): string | undefined =>
   v === null || v === undefined ? undefined : String(v);
 const json = (v: unknown): unknown => JSON.parse(String(v));
 
+/** Historical rows have no column or a NULL value; both mean the default unrestricted writes. */
+function parseWriteScope(value: unknown): readonly string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const parsed = json(value);
+  if (!Array.isArray(parsed) || !parsed.every((entry) => typeof entry === "string"))
+    throw new Error("The stored write scope is not valid");
+  return parsed as readonly string[];
+}
+
 function toStored(row: Row, verdictRow: Row): StoredExecution {
   return {
     executionId: String(row["execution_id"]),
@@ -73,6 +87,7 @@ function toStored(row: Row, verdictRow: Row): StoredExecution {
     retrieval: json(row["retrieval_json"]),
     selection: json(row["selection_json"]),
     budgets: json(row["budgets_json"]),
+    writeScope: parseWriteScope(row["write_scope_json"]),
     verdict: {
       verdictId: String(verdictRow["verdict_id"]),
       verifierVersion: String(verdictRow["verifier_version"]),
@@ -105,8 +120,8 @@ export class SqliteLabStore {
       this.db.run(
         `INSERT INTO lab_executions (execution_id, run_id, scenario_id, telemetry_id, family, control_of, scenario_hash,
            fixture_hash, mode, started_at, finished_at, outcome_class, fault_exposure, fault_attempted,
-           faulty_revision_ids_json, retrieval_json, selection_json, budgets_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           faulty_revision_ids_json, retrieval_json, selection_json, budgets_json, write_scope_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           executionId,
           execution.runId,
@@ -126,6 +141,7 @@ export class SqliteLabStore {
           JSON.stringify(execution.retrieval),
           JSON.stringify(execution.selection),
           JSON.stringify(execution.budgets),
+          execution.writeScope === undefined ? null : JSON.stringify(execution.writeScope),
         ],
       );
       this.db.run(

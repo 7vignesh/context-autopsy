@@ -24,6 +24,22 @@ export {
 export { GUARD_DEMO_DB_NAME, inspectGuardDemo, runGuardDemo } from "./guards-demo.js";
 export type { GuardDemoExport, GuardDemoOptions, GuardDemoSummary } from "./guards-demo.js";
 export {
+  WRITE_SCOPE_DEMO_CASES,
+  WRITE_SCOPE_DEMO_LABEL,
+  WRITE_SCOPE_DEMO_SCENARIO_ID,
+  WRITE_SCOPE_DEMO_SCOPE,
+  runWriteScopeDemo,
+  runWriteScopeDemoCase,
+  writeScopeDemoScript,
+} from "./write-scope-demo.js";
+export type {
+  RunWriteScopeDemoCaseOptions,
+  WriteScopeDemoCase,
+  WriteScopeDemoCaseId,
+  WriteScopeDemoCaseInfo,
+  WriteScopeDemoOptions,
+} from "./write-scope-demo.js";
+export {
   FLAGSHIP_ID,
   benchmarkOverview,
   buildDemoDataset,

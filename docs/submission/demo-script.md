@@ -42,10 +42,12 @@ Total: about 101 seconds of narration as written. Rehearse and keep it between 9
 - Dashboard segment: **"SIMULATED demo dataset"**.
 - Sentry segment: **"P9B live experiment: partial, insufficient evidence"**.
 - Benchmark segment: **"SIMULATED offline-v1.1 benchmark — not real-model accuracy"**.
+- Remediation segment (optional B-roll): **"SIMULATED / OFFLINE regression — enforcement mechanism only"**.
 
-Do not say that removing `mem-a01@1` fixed the live failure, that the memory caused the failure, or
-that the simulated benchmark is evidence of real-world guard effectiveness. Do not say "billed
-cost": cost was not measured.
+The write-scope regression is offline and scripted, separate from the P9B live evidence and from
+the simulated benchmark. Do not say that removing `mem-a01@1` fixed the live failure, that the
+memory caused the failure, or that the simulated benchmark is evidence of real-world guard
+effectiveness. Do not say "billed cost": cost was not measured.
 
 ## Short reproducible local agent demonstration
 
@@ -77,6 +79,14 @@ pnpm demo:guards --verbose
 pnpm bench:offline --dry-run
 # Shows the scenario count, seeds, execution count and fingerprint. For the committed
 # results, open the SIMULATED headline table in README.md or docs/EVALUATION.md.
+
+# 6. Write-scope remediation regression (about 5 s; SIMULATED / OFFLINE).
+pnpm demo:write-scope
+# Shows: unrestricted writes fail only-target-changed (7/8) after editing src/index.ts;
+# opt-in scope src/api.ts rejects that edit as write_scope_denied and passes 8/8; a
+# failing single-file patch changes no file. Scope metadata is stored locally and a
+# scoped run is refused for replay. Verifies the enforcement mechanism only, not model
+# behavior. No live request and no database file.
 ```
 
 If you want to show the live evidence without making any request, open the two Sentry traces from

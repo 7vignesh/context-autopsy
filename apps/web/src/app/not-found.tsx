@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/ui";
 export default function NotFound() {
   return (
     <EmptyState
+      headingLevel={1}
       title="Page not found"
       action={
         <Link

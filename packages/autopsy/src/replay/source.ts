@@ -61,6 +61,11 @@ export interface HistoricalSource {
   readonly sourceResult: "PASS" | "FAIL" | "INCONCLUSIVE";
   readonly sourceOutcomeClass: string;
   readonly budgets: Budgets;
+  /**
+   * The operator-defined write scope recorded for the source run. Undefined means the default
+   * workspace-wide writes. Scoped runs cannot be replayed yet.
+   */
+  readonly writeScope: readonly string[] | undefined;
   /** When the source run finished. Used as the reference time for age signals. */
   readonly finishedAt: string;
   /**
@@ -78,6 +83,15 @@ export interface LoadedHistoricalSource {
 }
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/** Clear refusal reason for a run whose writes were restricted by the operator. */
+export function scopedReplayReason(scope: readonly string[]): string {
+  const label =
+    scope.length === 0
+      ? "an empty operator-defined write scope (read-only)"
+      : `operator-defined write scope [${scope.join(", ")}]`;
+  return `The source run used ${label}; replaying a scoped run is not implemented, and it will not be replayed as an unrestricted or comparable run`;
+}
 
 /** Field-by-field comparison, so a reordered or extended object can never compare equal by accident. */
 export function sameBudgets(a: Budgets, b: Budgets): boolean {
@@ -118,7 +132,10 @@ function failedObservations(checks: unknown): string[] {
 
 /** Compares what the source used with what the replay will use. */
 export function compareWithSource(
-  source: Pick<HistoricalSource, "provider" | "model" | "mode" | "verifierVersion" | "budgets">,
+  source: Pick<
+    HistoricalSource,
+    "provider" | "model" | "mode" | "verifierVersion" | "budgets" | "writeScope"
+  >,
   target: ReplayTarget,
 ): Comparability {
   const differences: string[] = [];
@@ -130,6 +147,7 @@ export function compareWithSource(
     differences.push("verifier version differs from the one that judged the source run");
   if (!sameBudgets(source.budgets, target.budgets))
     differences.push("effective budgets differ from the source run");
+  if (source.writeScope !== undefined) differences.push(scopedReplayReason(source.writeScope));
   return { comparable: differences.length === 0, differences };
 }
 
@@ -163,6 +181,10 @@ export function loadHistoricalSource(options: {
     throw new ReplayError("scenario_mismatch", "The source run used a different scenario");
   if (execution.fixtureHash !== scenario.fixture.hash)
     throw new ReplayError("fixture_mismatch", "The source run used a different fixture");
+  // Replaying with a write scope is not implemented. Refuse explicitly rather than silently
+  // running unrestricted or labelling the result comparable.
+  if (execution.writeScope !== undefined)
+    throw new ReplayError("incompatible", scopedReplayReason(execution.writeScope));
 
   const requests = provenance.listRequests(runId);
   // Every request that mentions a snapshot must point at the same one. An attempted request with
@@ -229,6 +251,7 @@ export function loadHistoricalSource(options: {
     sourceResult: execution.verdict.result,
     sourceOutcomeClass: execution.outcomeClass,
     budgets,
+    writeScope: execution.writeScope,
     finishedAt: execution.finishedAt,
     diagnostic: !(
       execution.verdict.result === "FAIL" && execution.outcomeClass === "semantic_failure"

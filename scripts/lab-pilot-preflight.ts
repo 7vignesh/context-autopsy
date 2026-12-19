@@ -5,6 +5,8 @@ export interface PilotArgs {
   readonly confirmLive: boolean;
   /** An isolated database for this run. The default is the shared local database. */
   readonly db: string | undefined;
+  /** Operator-defined workspace-relative files the model may create or modify. Empty: default. */
+  readonly writeScope: readonly string[];
   /** Problems with the command line itself. Any problem stops the command. */
   readonly problems: readonly string[];
 }
@@ -15,6 +17,7 @@ export function parsePilotArgs(argv: readonly string[]): PilotArgs {
   const seen = new Set<string>();
   let scenario: string | undefined;
   let db: string | undefined;
+  const writeScope: string[] = [];
   let confirmLive = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? "";
@@ -22,19 +25,20 @@ export function parsePilotArgs(argv: readonly string[]): PilotArgs {
       if (seen.has(arg)) problems.push(`${arg} may be given only once`);
       seen.add(arg);
       confirmLive = true;
-    } else if (arg === "--scenario" || arg === "--db") {
-      if (seen.has(arg)) problems.push(`${arg} may be given only once`);
+    } else if (arg === "--scenario" || arg === "--db" || arg === "--write-scope") {
+      if (arg !== "--write-scope" && seen.has(arg)) problems.push(`${arg} may be given only once`);
       seen.add(arg);
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) problems.push(`${arg} needs a value`);
       else {
         i += 1;
         if (arg === "--scenario") scenario = value;
-        else db = value;
+        else if (arg === "--db") db = value;
+        else writeScope.push(value);
       }
     } else problems.push(`unknown option "${arg.slice(0, 40)}"`);
   }
-  return { scenario, confirmLive, db, problems };
+  return { scenario, confirmLive, db, writeScope, problems };
 }
 
 export interface PilotChecks {

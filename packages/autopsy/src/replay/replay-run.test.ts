@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { quotaError, scriptedModel } from "@context-autopsy/agent";
 import { SqliteProvenanceStore } from "@context-autopsy/storage";
+import { runScenario } from "../lab/runner.js";
 import { runReplay } from "./replay-run.js";
 import type { ReplayRunOptions } from "./replay-run.js";
 import { ReplayError, compareWithSource, loadHistoricalSource, sameBudgets } from "./source.js";
@@ -187,6 +188,60 @@ describe("loading a historical source", () => {
         }),
       ).toThrowError(corrupted);
     });
+  });
+
+  it("records the operator write scope and refuses to replay a scoped run as unrestricted or comparable", async () => {
+    const fx = await makeSource();
+    for (const writeScope of [["src/audit.ts"], []] as const) {
+      const scoped = await runScenario({
+        loaded: fx.loaded,
+        model: scriptedModel(simulatedResponses(SCENARIO_ID, "good")),
+        provider: PROVIDER,
+        modelName: MODEL,
+        mode: "simulated",
+        telemetry,
+        resultsDb: fx.db,
+        tempParent: await tempParent(),
+        writeScope,
+      });
+      expect(scoped.stored?.writeScope).toEqual(writeScope);
+      let message = "";
+      try {
+        loadHistoricalSource({
+          resultsDb: fx.db,
+          loaded: fx.loaded,
+          runId: scoped.agent.runId,
+          target: fx.target,
+        });
+      } catch (error) {
+        expect(error).toMatchObject({ code: "incompatible" });
+        message = (error as Error).message;
+      }
+      expect(message).toMatch(/operator-defined write scope/);
+      expect(message).toMatch(/not implemented/);
+      expect(message).toMatch(/will not be replayed as an unrestricted or comparable run/);
+    }
+
+    const source = fx.loadedSource.source;
+    expect(source.writeScope).toBeUndefined();
+    const scopedSource = { ...source, writeScope: ["src/audit.ts"] };
+    const comparison = compareWithSource(scopedSource, fx.target);
+    expect(comparison.comparable).toBe(false);
+    expect(comparison.differences.join(" ")).toMatch(/write scope.*not implemented.*unrestricted/);
+    const runsBefore = fx.db.all("SELECT run_id FROM agent_runs").length;
+    await expect(
+      runReplay({
+        loaded: fx.loaded,
+        source: scopedSource,
+        spec: { type: "baseline" },
+        model: scriptedModel(simulatedResponses(SCENARIO_ID, "good")),
+        target: fx.target,
+        telemetry,
+        resultsDb: fx.db,
+        tempParent: await tempParent(),
+      }),
+    ).rejects.toMatchObject({ code: "incompatible" });
+    expect(fx.db.all("SELECT run_id FROM agent_runs").length).toBe(runsBefore);
   });
 
   it("labels, but does not reject, a different model, mode, budget or verifier version", async () => {

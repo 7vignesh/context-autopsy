@@ -57,6 +57,8 @@ export interface RunScenarioOptions {
     readonly taskScopes?: readonly string[];
     readonly now?: Date;
   };
+  /** Operator-defined write scope for the model. Omitted keeps the workspace-wide writable default. */
+  readonly writeScope?: readonly string[];
   readonly runId?: string;
   readonly conversationId?: string;
   readonly signal?: AbortSignal;
@@ -170,6 +172,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
         : {}),
       lab: { family: scenario.family, scenarioId: scenario.telemetryId },
       verify: verifyFiles,
+      ...(options.writeScope !== undefined ? { writeScope: options.writeScope } : {}),
       ...(options.runId !== undefined ? { runId: options.runId } : {}),
       ...(options.conversationId !== undefined ? { conversationId: options.conversationId } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -219,6 +222,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<Scenario
           },
           selection: scenario.selection,
           budgets,
+          writeScope: options.writeScope,
         },
         {
           verifierVersion: finalVerdict.verifierVersion,

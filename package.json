@@ -21,6 +21,7 @@
     "demo:failure": "tsx scripts/demo-failure.ts",
     "demo:autopsy": "tsx scripts/demo-autopsy.ts",
     "demo:guards": "tsx scripts/demo-guards.ts",
+    "demo:write-scope": "tsx scripts/demo-write-scope.ts",
     "bench:offline": "tsx scripts/bench-offline.ts",
     "bench:freeze": "tsx scripts/bench-freeze.ts",
     "bench:docs": "tsx scripts/bench-docs.ts",
