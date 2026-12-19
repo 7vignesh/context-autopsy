@@ -52,7 +52,7 @@ Rules:
 Implemented in P2 as `runAgentTask` (`packages/agent/src/runtime.ts`) on top of the bounded loop in `runner.ts`.
 
 1. Validate the task (instructions, optional system instructions, fixture path) and the limits.
-2. Create a disposable workspace by copying the synthetic fixture (see SECURITY.md).
+2. Create a disposable workspace by copying the synthetic fixture, with an optional operator-defined write scope (see SECURITY.md).
 3. Build the tool registry for that workspace: `list_files`, `read_file`, `search_files`, `apply_patch`.
 4. Run the model and tool loop under a model request budget, a total token budget, a tool execution budget, and a wall-clock timeout, with cooperative cancellation. The model is injected, so tests use mocks.
 5. Collect a structured result: status, failure class, stop reason, final text, model and tool counts, per-call tool history, files changed, usage, token budget report, and verification.
@@ -65,7 +65,14 @@ Each stage runs inside the Sentry `agent run` span. Model and tool spans come fr
 
 ### Tool history
 
-Each tool call gets an index when it starts, so indices are unique and increase in start order even when parallel calls finish out of order. Calls rejected before running (invalid arguments) are indexed after the calls that started, in the order they were found.
+Each tool call gets an index when it starts, so indices are unique and increase in start order even when parallel calls finish out of order. Calls rejected before running (invalid arguments or a write outside the operator-defined write scope) are indexed after the calls that started, in the order they were found. A write-scope rejection records status `rejected` and error code `write_scope_denied`; the run continues.
+
+### Write scope and atomic batches
+
+- `Workspace.create(fixtureDir, { writeScope })` takes an optional list of exact workspace-relative file paths. Omitted keeps the original workspace-wide behavior; `[]` makes the workspace read-only. The operator supplies the scope through `AgentTaskOptions.writeScope`, `RunScenarioOptions.writeScope` or the repeatable `lab:pilot --write-scope <path>` flag. It is never derived from a scenario, verifier spec or model output.
+- `apply_patch` accepts either the single-file shape (`path`, `edits`, `newFileContent`) or a `files` batch of 1 to 10 change objects. Both go through `Workspace.patchMany`, which validates every path, write-scope entry, match, size and limit in memory before writing anything; a failure writes nothing. Filesystem write failures roll back earlier writes in the batch. The single-file `patch` API delegates to the same path.
+- Tool summaries record `files` (a count) for a batch alongside `path`, `edits` and `createsFile`; provenance drops everything else as before.
+- `pnpm demo:write-scope` (SIMULATED / OFFLINE) runs the sealed `stale-api-version` scenario and unchanged verifier with a scripted model in three cases: default unrestricted writes, opt-in `["src/api.ts"]` scope, and an atomic two-file batch containing an unauthorized path. It uses in-memory SQLite, disposable workspaces and an in-memory telemetry transport; it is a regression of the enforcement mechanism, not a model result.
 
 ### Budgets
 
@@ -264,7 +271,9 @@ One investigation is one Sentry trace: an `investigation` span with child spans 
 ### Entry points
 
 - `pnpm demo:autopsy`: offline, SIMULATED, its own database.
+- `pnpm demo:write-scope`: offline, SIMULATED write-scope remediation regression with in-memory storage and no database file.
 - `pnpm lab:replay`: dry run by default. A live run needs `--confirm-live`, an explicit `--max-total-requests`, Gemini and Sentry configuration, a live source run and the same provider and model as the source.
+- `pnpm lab:pilot`: live, one scenario, at most six model requests; an optional repeatable `--write-scope <path>` restricts writes to operator-defined files before the database or model is touched.
 
 ## Context guards (P6)
 

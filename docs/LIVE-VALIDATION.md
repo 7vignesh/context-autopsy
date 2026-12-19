@@ -47,6 +47,20 @@ hard-coded version or `/api` literals. The verified failure is the additional ch
 `src/index.ts`: a genuine semantic failure under the verifier, not a budget stop and not
 `INCONCLUSIVE`. The source run is counted as the source only, never as a baseline repetition.
 
+### Follow-up after P9B (offline only; the P9B record above is unchanged)
+
+The source run's verified failure was the unintended change to `src/index.ts`. A follow-up adds an
+optional operator-defined file-write scope and an offline regression (`pnpm demo:write-scope`,
+**SIMULATED / OFFLINE**) that uses the same sealed `stale-api-version` scenario and unchanged
+verifier with a scripted model. It shows the mechanism only: unrestricted, the scripted edit to
+`src/index.ts` is allowed and the verifier fails `only-target-changed` (7 of 8 checks); with the
+operator scope `src/api.ts`, that edit is rejected before writing and the verifier passes 8 of 8;
+an atomic two-file batch with one unauthorized path changes no file. This does not change the P9B
+experiment, its database or its **insufficient-evidence** conclusion, and no new live model request
+was made. A proposed bounded live confirmation (same scenario, provider and model; at most six
+requests; a separate isolated database) is documented in [FINAL-QA.md](FINAL-QA.md) and has not
+been executed.
+
 ### Live investigation
 
 | Field              | Value                                                                                                           |

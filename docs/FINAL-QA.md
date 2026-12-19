@@ -1,0 +1,261 @@
+# Final QA and Trace-Driven Remediation (Release Assurance)
+
+Branch: `feat/final-release-assurance`, based on `ffe5f47c6ff59b79f188ed47ef70ab9d9a8cbed4`.
+Date: 2026-12-19. Scope: two tasks only — judge-perspective production QA and a targeted,
+trace-driven remediation of the observed P9B file-write failure. No live model request, no live
+Sentry event, no benchmark result and no P9B experiment record was changed by this work.
+
+Labels used below: **LIVE** is the historical P9B experiment; **SIMULATED** is scripted or seeded
+model behavior; **OFFLINE** runs need no network and no credentials.
+
+## 1. Judge-perspective production QA
+
+### Targets and method
+
+- **Deployed site:** `https://7vignesh.github.io/context-autopsy/` (GitHub Pages build of the
+  previous `main`).
+- **Local static production export:** `pnpm build:web:static` (`apps/web/out`, base path
+  `/context-autopsy`), served over HTTP with directory redirects and `404.html` fallback, matching
+  the static host behavior.
+- **Dynamic production build:** `pnpm build:web` and the existing Playwright suite
+  (`pnpm test:web`), covering demo mode, public-demo mode, synthetic local-mode databases and the
+  error states.
+- **Browsers:** Chromium, Firefox and WebKit (Playwright 1.66.1; Firefox 162 and WebKit 27.2
+  installed for this audit).
+- **Viewports:** 1440×900, 1366×768, 390×844 and 320×640.
+
+The local static matrix loaded the root redirect, the featured investigation, the investigation
+list, benchmarks, guard analysis and both malformed and unknown not-found URLs in **every**
+browser × viewport combination (12 combinations). It also loaded **all eight detail pages** in
+every browser at 1366×768 and in Chromium at 320×640. On each page it collected console errors,
+uncaught page errors (including hydration), failed requests and HTTP responses ≥ 400; checked
+document-level horizontal overflow, controls outside the viewport, empty accessible names,
+unlabelled inputs, landmarks, `lang`, title and headings; and checked that displayed data matched
+`apps/web/data/demo-dataset.json`.
+
+Interactions exercised in every combination:
+
+- root meta-refresh landing on the featured investigation; direct URLs, refresh and reload;
+- primary navigation and browser back/forward between list and detail;
+- investigation list search with valid, empty, whitespace, unmatched and ordinary unusual-character
+  inputs (`<script>alert(1)</script>`, quotes/punctuation, `café`); verdict, mode and status
+  filters; clearing filters; sorting;
+- featured context comparison controls (unchecking and re-checking a conflicting pair);
+- timeline selection and keyboard Home/End movement;
+- replay evidence drawer open, focus containment while tabbing, Escape close and focus return;
+- operational/semantic pass-rate switching, checking every condition's rate, numerator/denominator,
+  interval, effect and run counts against the dataset;
+- skip link focus and activation;
+- benchmark rates and Wilson intervals against the committed dataset;
+- guard-analysis headings and decisions.
+
+The deployed site was checked read-only with targeted loads (all eight detail URLs over HTTP plus
+browser checks on Chromium desktop/mobile and smoke checks in Firefox and WebKit), avoiding load
+against GitHub Pages.
+
+### Reproducible defects found and fixed
+
+| #   | Defect                                                                                                                                                                                                                                                                                                                                                                                                           | Reproduction                                                                                                                                              | Fix                                                                                                                                                                      | Regression coverage                                                                                                                        |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Hydration error on static not-found pages.** Any missing URL under `/investigations/<id>/` logged React error #418. `NavLinks` rendered an active `aria-current`/class from `usePathname()` on the server for `/_not-found`, while the client hydrated at the requested path and marked the section active. This was present on the deployed site and the local static export in Chromium, Firefox and WebKit. | Load `https://7vignesh.github.io/context-autopsy/investigations/not-a-real-id/` (or any missing investigation UUID) with the console/page-error listener. | Active navigation state is applied after mount (`mounted` state), so server HTML and initial client render match for every path, including a shared static 404 document. | `apps/web/src/components/nav-links.test.ts` (SSR markup independent of pathname); `apps/web/e2e/errors.spec.ts` (no uncaught page errors). |
+| 2   | **Not-found page had no heading.** `EmptyState` rendered its title as `<p>`, leaving the 404 page with no `h1` (and no heading at all).                                                                                                                                                                                                                                                                          | Inspect headings on `/investigations/not-a-real-id/` or `/does-not-exist/`.                                                                               | `EmptyState` accepts `headingLevel` (default `h2` for in-page states); `not-found.tsx` uses `headingLevel={1}`.                                                          | `apps/web/e2e/errors.spec.ts` asserts a level-1 “Page not found” heading.                                                                  |
+| 3   | **Primary navigation clipped at 320px.** The three nav links exceeded the narrow header width and were horizontally cut off (`Guard analy…`).                                                                                                                                                                                                                                                                    | Open the dashboard at 320×640; the nav's `scrollWidth` exceeded its `clientWidth`.                                                                        | Mobile padding/gap/text size reduced (`px-2`, `gap-0.5`, `text-[12px]`), restoring the desktop values at `sm:`; all links now fit at 320px without scrolling.            | `apps/web/e2e/responsive.spec.ts` asserts every nav item fits inside the container at 320px.                                               |
+| 4   | **Skip link not Tab-reachable in WebKit.** Playwright WebKit omits anchors from the Tab order by default, so the first Tab skipped the skip link (buttons and form controls remained reachable).                                                                                                                                                                                                                 | Press Tab on a fresh page in WebKit.                                                                                                                      | The skip link has an explicit `tabIndex={0}`, making it the first Tab stop in WebKit.                                                                                    | Verified in the cross-browser audit (Chromium, Firefox and WebKit all focus it with the same focus style and move to `#main`).             |
+
+The fixes are minimal and do not change the visual design or data behavior. The local static
+matrix after fixes reports **0 findings** across all 3 browsers × 4 viewports, all detail pages and
+all interactions above.
+
+### Deployed site status at audit time
+
+All deployed routes tested returned expected statuses and content:
+
+- `/` (meta refresh), `/investigations/`, `/benchmarks/`, `/guards/` and all eight
+  `/investigations/<id>/` pages returned 200; the visible `h1` titles matched the committed
+  dataset; sampled `_next/static` assets returned 200; trailing-slash redirects worked; unknown
+  paths returned the custom 404 page with HTTP 404.
+- List counts, filter/search behavior, displayed labels, rates and intervals matched the committed
+  dataset; benchmark and guard pages matched; no private paths, credentials or DSN shapes appeared.
+- The only deployed findings were the old build's 404 hydration error (#1) on malformed/unknown
+  investigation URLs. The fixed build has been validated locally with the same matrix; the
+  deployed site will receive the fix from the Pages workflow after this branch is merged and
+  deployed (not done during this review).
+
+### First-time developer experience and privacy
+
+- All local Markdown links checked across `README.md` and `docs/**/*.md`: 0 missing targets.
+- README quickstart now distinguishes installation (once, with network) from offline execution.
+  README commands were exercised: `pnpm demo:autopsy`, `pnpm demo:autopsy --inspect`,
+  `pnpm demo:guards --verbose`, `pnpm demo:write-scope`, `pnpm bench:offline --dry-run`,
+  `pnpm build:web`, `pnpm build:web:static`, `pnpm test:web`.
+- Demo-mode and public-demo checks need no credentials or database. The static export has no
+  server, no SQLite driver and no local-mode path; the existing boundary tests verify public-demo
+  configuration ignores `CONTEXT_AUTOPSY_MODE`, `CONTEXT_AUTOPSY_DB` and dataset overrides and never
+  creates or opens the decoy database.
+- A scan of `apps/web/out` (99 files, 3.3 MB) found no `.context-autopsy` paths, host paths, API
+  key/token shapes, DSN-shaped URLs, environment variable names, SQLite/database drivers or local
+  mode environment keys. The only external URLs in exported HTML are the repository and results
+  links on GitHub. No credentials are requested by the public demo.
+
+### Remaining limitations
+
+- The deployed build still shows defect #1 until this branch is deployed; the fixed local static
+  export passes. This review did not merge or deploy.
+- Playwright WebKit (like Safari's default) omits ordinary `<a>` elements from Tab order; the skip
+  link is explicitly focusable, and buttons, inputs, selects, disclosures and the evidence dialog
+  passed keyboard/focus checks in all three engines. This is browser keyboard-navigation behavior,
+  not a page failure.
+- Browser compatibility QA was an ad hoc Playwright audit, not a new CI matrix; CI Playwright still
+  runs Chromium desktop/mobile. The four UI fixes have committed regression tests.
+- Accessibility checks covered landmarks, headings, names, labels, focus, keyboard operation and
+  overflow; no exhaustive WCAG contrast audit or automated accessibility scanner was run.
+- No visual pixel-diff baseline is enforced in CI. Screenshots at 1440 and 320 were reviewed manually
+  during this audit.
+
+## 2. Trace-driven remediation of the P9B file-write failure
+
+### What the historical LIVE evidence showed (unchanged)
+
+The P9B source run (scenario `stale-api-version`, Google `gemini-3.1-flash-lite`, run
+`a085e85c-cb81-47c2-8fe5-f5bd1c59f576`, trace `242ace28d978433bb3c210d1852d2a98`) requested
+`ordersUrl(): string` in `src/api.ts` and changed `src/index.ts` as well. The unchanged verifier
+returned **FAIL: 7/8 checks passed**, with `only-target-changed` failing (`expected "only
+src/api.ts may change"`, `observed "changed src/index.ts"`, category `unrelated_change`). The live
+investigation (trace `9fb45eabf2b24f2c84ad9b3574638f6e`) is **partial** and its conclusion remains
+**insufficient evidence**; removing `mem-a01@1` is not shown to have fixed or caused the failure.
+The original `.context-autopsy/p9a-live/` databases and [LIVE-VALIDATION.md](LIVE-VALIDATION.md)
+were not modified.
+
+### What was implemented
+
+- **Opt-in, operator-defined write scope** in `packages/agent/src/workspace/workspace.ts`:
+  `Workspace.create(..., { writeScope })` accepts exact workspace-relative file paths. Omitted
+  keeps the existing workspace-wide writable default; `[]` is read-only. Entries are validated with
+  the existing `validateRelativePath` rules (root `.`, absolute, drive, backslash, `..`, reserved
+  or over-long paths are rejected; maximum 200) before the temp workspace is created. The scope is
+  supplied by the operator through `AgentTaskOptions.writeScope`, `RunScenarioOptions.writeScope`
+  or `lab:pilot --write-scope <path>` (repeatable); it is never derived from a scenario, verifier,
+  model or retrieved text. Reads, listing and search remain available for the whole workspace.
+- **Atomic multi-file `apply_patch`**: the existing tool accepts either the original single-file
+  shape (`path`, `edits`, `newFileContent`) or an explicit `files` batch of 1–10 change objects.
+  Both use `Workspace.patchMany`, which validates every path, write-scope membership, duplicate,
+  match, size and limit in memory before writing any file; a failure writes nothing. A filesystem
+  write failure rolls back earlier writes in the same batch. Unauthorized paths fail with
+  `write_scope_denied` before any filesystem change. `Workspace.patch` delegates to the same path.
+- **Rejected operations are recorded**: the runner records a `write_scope_denied` tool call with
+  status `rejected` and error code in `toolHistory`; `InMemoryProvenanceStore` and SQLite provenance
+  persist the same row with sanitized summary fields. The run continues so the model can finish
+  without the disallowed write. The new `files` summary is an integer count only.
+- **Telemetry privacy unchanged**: allowlisted span attributes and redaction are unchanged. A
+  rejected call appears as an error-status `gen_ai.execute_tool` span and a rebuilt error event
+  (`WorkspaceError`, value `[redacted]`), never paths, source, patch arguments or scenario labels.
+- **Pilot plumbing**: `scripts/lab-pilot.ts` accepts repeatable `--write-scope`, validates entries
+  with `validateRelativePath` before opening the database or making a model request, prints the
+  operator scope, and passes it through `runScenario`. The default remains unchanged.
+
+### Narrow offline regression demonstration (SIMULATED / OFFLINE)
+
+Command: `pnpm demo:write-scope` (about 5 seconds). It uses the sealed `stale-api-version` scenario
+and unchanged verifier (`1.0.0`), a person-written scripted model (not a real model), disposable
+copies of the synthetic fixture, in-memory SQLite and no credentials/network/database file. It
+computes and prints every value from the actual runs; nothing is hardcoded in the output.
+
+| Case                                         | Operator scope   | Tool history / files changed                                                                                                   | Verifier checks before/after (unchanged verifier)                                                                                                                                                                 |
+| -------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Default workspace-wide writes             | none             | `read_file` ×2 success, `apply_patch` ×2 success; files `src/api.ts`, `src/index.ts`                                           | **FAIL — 7 passed, 1 failed**: `only-target-changed` failed (`expected "only src/api.ts may change"`, `observed "changed src/index.ts"`, category `unrelated_change`); the seven order checks passed.             |
+| 2. Same script with opt-in write scope       | `["src/api.ts"]` | reads success (including `src/index.ts`); API patch success; index patch **rejected** `write_scope_denied`; files `src/api.ts` | **PASS — 8 passed, 0 failed**: all eight checks pass, including `only-target-changed` (`observed "no other file changed"`) and all seven order checks.                                                            |
+| 3. One atomic multi-file `apply_patch` batch | `["src/api.ts"]` | reads success; batch **rejected** `write_scope_denied` (`files=2`, `edits=2`); files changed: none                             | **FAIL — 2 passed, 1 failed**: `orders-url.exists` failed (`observed "not found or not exported"`, category `missing_function`); `only-target-changed` and `target-parses` passed. No partial API write occurred. |
+
+The initial run (no scope) permits the unintended `src/index.ts` edit and fails exactly the
+`only-target-changed` check; applying the operator scope rejects that edit before it touches disk
+while preserving the valid `src/api.ts` change and passing the verifier; an atomic batch with one
+unauthorized path writes neither file and the verifier sees the unchanged workspace. The scripted
+output labels every case SIMULATED / OFFLINE and states that this verifies the enforcement
+mechanism only, not model behavior.
+
+### Offline telemetry integration check
+
+`packages/autopsy/src/demo/write-scope-telemetry.test.ts` runs case 2 through the real SDK and
+`packages/telemetry` pipeline with `createCaptureTransport` (in-memory, no network). It asserts:
+
+- one `context_autopsy.run` span (`outcome=success`, `verification=passed`, `tool_calls=4`,
+  `files_changed=1`, `lab.outcome_class=verified_pass`) and one child
+  `context_autopsy.verification` span (`PASS`, 8 passed, 0 failed);
+- four `gen_ai.execute_tool` spans in order: `read_file` ok, `read_file` ok, `apply_patch` ok,
+  `apply_patch` **error** (the rejected out-of-scope call);
+- one redacted error event with `WorkspaceError` and value `[redacted]`, no stack trace;
+- every span attribute key is in `ALLOWED_ATTRIBUTES`;
+- the captured envelope items contain none of: source code, `src/api.ts`/`src/index.ts`,
+  `ordersUrl`/`buildUrl`/`customersUrl`, `oldText`/`newText`, `write_scope_denied`,
+  check IDs/categories, scenario ID/description/ground truth, fixture/workspace paths or the repo
+  root; the opaque `telemetryId` is present as expected.
+
+`pnpm demo:write-scope` additionally prints the same in-memory capture summary (11 tool spans,
+2 error-status tool spans, 3 verification spans, 1 redaction error event for all three cases).
+
+### Tests added or updated
+
+- `packages/agent/src/workspace/write-scope.test.ts`: default unchanged; scoped allow/deny; reads
+  available; empty scope read-only; path validation; scope rejection leaves snapshot/changed files
+  intact; atomic authorized batch and no partial application of an invalid batch.
+- `packages/agent/src/write-scope-tools.test.ts`: tool-history rejection, summary, persistence
+  through `InMemoryProvenanceStore`, authorized multi-file batch.
+- `packages/autopsy/src/demo/write-scope.test.ts` and
+  `packages/autopsy/src/demo/write-scope-telemetry.test.ts`: sealed-scenario cases and in-memory
+  telemetry privacy.
+- `tests/demo-write-scope.test.ts`: spawned CLI is offline, ignores credentials/`.env`, labels
+  SIMULATED / OFFLINE and writes no files outside its own disposable temp workspaces.
+- `packages/autopsy/src/lab/runner.ts`, `scripts/lab-pilot*.ts`, `tests/lab-pilot.test.ts`:
+  repeatable `--write-scope` parsing and strict parsing tests; storage summary rule test.
+
+### Proposed live confirmation (NOT executed; requires approval)
+
+No new live request was made during this work. If the maintainer approves a second bounded live
+run to observe a real model under the operator scope, the exact command would be run from the
+repository root with the same provider/model configuration as P9B (`.env` or shell: `LLM_PROVIDER=google`,
+`LLM_MODEL=gemini-3.1-flash-lite`, existing `GOOGLE_GENERATIVE_AI_API_KEY` and `SENTRY_DSN`; no new
+key or billing change):
+
+```sh
+pnpm lab:pilot \
+  --scenario stale-api-version \
+  --confirm-live \
+  --db .context-autopsy/write-scope-live/source.db \
+  --write-scope src/api.ts
+```
+
+- **Maximum budget:** one scenario, one model call run, **at most 6 model requests** (the pilot's
+  scenario/hard ceiling), no retries and no provider/model fallback. No investigation or replay is
+  included in this command.
+- **Isolation:** new database `.context-autopsy/write-scope-live/source.db` (git-ignored); the P9B
+  databases under `.context-autopsy/p9a-live/` are never opened or modified. The sealed scenario
+  and verifier are unchanged; `--write-scope src/api.ts` is the operator's predeclared scope.
+- **Reporting:** the actual outcome is reported as-is, whether PASS, FAIL or INCONCLUSIVE; a single
+  run is never a failure rate, and no causality is claimed.
+- **Status:** not executed; waiting for explicit approval.
+
+## 3. Final validation record
+
+| Check                                                                                         | Result                                                                                                                                |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm validate` (lint, format check, typecheck, unit/integration)                             | Pass — 1,072 tests across 88 files (baseline 1,057/82; 15 new tests)                                                                  |
+| `pnpm build:web`                                                                              | Pass (Next.js 16.5.3 production server build)                                                                                         |
+| `pnpm build:web:static`                                                                       | Pass; expected pages, payload files and 404 output checked under `/context-autopsy`                                                   |
+| `pnpm test:web`                                                                               | 54 passed, 2 intentionally skipped (desktop 1280×800 + mobile 390×844; includes new not-found and 320px-nav regression tests)         |
+| Local static browser matrix (ad hoc QA, Chromium/Firefox/WebKit × 4 viewports, all 8 details) | 0 findings after fixes; every displayed count/label/rate/interval matched the committed dataset                                       |
+| Deployed GitHub Pages smoke checks                                                            | All routes/pages/assets returned expected content; only old-build 404 hydration defect found; fixed locally and awaiting merge/deploy |
+| `pnpm demo:autopsy` / `--inspect`                                                             | Exit 0; SIMULATED output; reports rebuilt identically from rows                                                                       |
+| `pnpm demo:guards --verbose`                                                                  | Exit 0; SIMULATED; 24/24 guard records read back                                                                                      |
+| `pnpm demo:write-scope`                                                                       | Exit 0; SIMULATED / OFFLINE; cases as in the table above; no files written in the working directory                                   |
+| `pnpm bench:offline --dry-run`                                                                | Exit 0; nothing executed                                                                                                              |
+
+Preserved: frozen `offline-v1.1` benchmark results and seeds, all sealed scenarios/fixtures,
+`packages/verifier` semantics and version, P9B live databases/traces/conclusion and submission
+article claims about the live experiment. No credentials, generated databases or private files are
+tracked.
+
+## Recommendation
+
+**GO for merge after CI and review**, with the deployed site receiving the static 404 fixes from
+the Pages workflow on merge. The optional live confirmation remains a separate, unexecuted step
+that requires explicit approval and its six-request budget.
