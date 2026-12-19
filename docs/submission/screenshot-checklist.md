@@ -56,7 +56,8 @@ to change numbers.
   metrics, 28.28 s root duration; 34 of 42 approved requests; partial, insufficient evidence.
 - Never caption the live result as "removing the memory fixed the failure", "the memory caused the
   failure", or "no effect proven". The live source failure was an `unrelated_change`; the context
-  hypothesis is unproven and the investigation is insufficient evidence.
+  hypothesis was investigated but remained inconclusive, and the investigation is insufficient
+  evidence.
 - Do not include a cost figure; billed cost was not measured.
 - Check every Sentry screenshot for secrets, local paths, email/account names and unrelated tabs
   before publishing. Crop only surrounding chrome, never the numbers or labels being described.
