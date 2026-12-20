@@ -12,3 +12,4 @@ apps/web/out
 experiments/fossel-hook-input
 experiments/fossel-feasibility
 experiments/fossel-controlled
+.qoder/

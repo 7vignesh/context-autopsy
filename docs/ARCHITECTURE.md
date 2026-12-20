@@ -1,6 +1,6 @@
 # Architecture
 
-Status: implemented through P10, plus P11A preparation for the Fossel case study (offline only; no live P11 request). P0 to P9 are merged; P9C adds the static GitHub Pages public demo. P10 submission documents live in `docs/submission/`.
+Status: P0 to P11 complete; development frozen. P11 Fossel case study (P11A preparation, P11B original six-request investigation preserved, P11C conclusive feasibility pilot, P11D controlled investigation) is complete; live P11 data is separate from the SIMULATED public dashboard. P9C adds the static GitHub Pages public demo. P10 submission documents live in `docs/submission/`.
 
 ## Components
 

@@ -246,3 +246,27 @@ trace `d186a55fd5b24e0095a9225887750cdb`. The maintainer manually confirmed inge
 span hierarchy, including one 29.75 s model call. The two rejected `src/index.ts` writes are
 confirmed from local execution history, because paths and tool arguments are not sent to Sentry.
 The run was incomplete and its verdict remains INCONCLUSIVE.
+
+### P11C and P11D Fossel case-study traces (confirmed by the maintainer)
+
+The P11C single-baseline feasibility pilot and the P11D controlled investigation were manually
+confirmed in the Sentry dashboard from the maintainer's screenshots. Both show real ingestion and
+the nested model/tool (P11C) and investigation/agent/model/tool (P11D) hierarchy. The counts below
+are the maintainer's manual observations from those screenshots, not automated assertions against
+the Sentry endpoint; no prompt, memory text, path, revision ID, hash or credential is claimed in
+the traces, and billing cost was not measured.
+
+| Trace                         | Trace ID                           | Confirmed in Sentry                                                                                                            |
+| ----------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| P11C feasibility pilot        | `af009b2d1bed46b6958fe06231b7fa33` | 1.16 minutes root duration, 24 spans, 2 logs, 4 metrics, 0 issues; nested agent/model/tool hierarchy visible                   |
+| P11D controlled investigation | `b1ca4dd8fd954f038167082115ecb971` | 19.29 minutes root duration, 359 spans, 30 logs, 60 metrics, 3 issues; nested investigation/agent/model/tool hierarchy visible |
+
+The P11D root duration includes deliberate request pacing (941,860 ms of the 1,156,748 ms local
+wall time; measured provider model-call time was 211,949 ms). Pacing is not a Sentry span, and a
+model span's duration may include deliberate pacing wait. The three P11D issues are recorded only
+as the dashboard count shown; their contents are not inferred here. The earlier P11B six-request
+investigation traces (`3323cc546f8d4c6abb90a471c5737fb8` source and
+`6d1bd4ae3fc34113862613a04cae1c6e` investigation) remain local records and are not part of the
+confirmed Sentry evidence recorded above. The static verifier's PASS/FAIL is pattern conformance,
+not runtime correctness; the memories are constructed experimental context, not historical Fossel
+memories. No further live requests are authorized.

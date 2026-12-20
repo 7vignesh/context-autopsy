@@ -1,10 +1,66 @@
 # P11D Fossel controlled counterfactual investigation (predeclared protocol)
 
 Protocol: **`p11-controlled` / `p11-controlled-v1`** (experimental-only controlled investigation).
-Status at declaration: **prepared and validated offline; awaiting green CI and live execution.**
-This protocol is separate from P11/P11B and P11C. It preserves the P11B experiment, all earlier
-INCONCLUSIVE verdicts, the completed P11C feasibility pilot and all historical six-request limits
-and configurations.
+Status: **completed exactly once; formal conclusion `no_supported_effect`.** The predeclared
+protocol and fingerprints below are retained as the record before execution; after the live
+report the maintainer authorized documentation finalization and dependency-ordered PR merge
+without changing results, protocol or verifier. This protocol is separate from P11/P11B and
+P11C. It preserves the P11B experiment, all earlier INCONCLUSIVE verdicts, the completed P11C
+feasibility pilot and all historical six-request limits and configurations.
+
+## Actual live result (P11D, completed once; no rerun)
+
+- Investigation `inv_7c88d9b9-cb1d-4f1b-9d3c-ee6dc1a62fee`, protocol
+  `p11-controlled/p11-controlled-v1`, state `completed`, evidence `live`, source FAIL
+  non-diagnostic/comparable, baseline fidelity passed, matched settings passed; **15 replays**
+  attempted on the frozen balanced schedule: **five baseline, five remove `mem-h01@1`, five
+  remove `mem-h05@1`**; **155 of 180 approved replay requests** (0 reserved).
+- **Tokens:** 1,468,409 input / 19,172 output across replays. **Latency separated:** wall
+  **1,156,748 ms** (~19.28 min) includes deliberate pacing **941,860 ms**; measured provider
+  model-call time **211,949 ms** (remainder tool/workspace/verification overhead). Pacing audit:
+  155 starts, min spacing 7,501 ms, max 8 in any 60,000 ms window, compliant.
+- **Six conclusive static verifier failures** (three baseline, three intervention): each 12/13
+  checks passed, 0 errored, category `missing_required_pattern` on `parse-hook-payload.rule_1`,
+  observed “unsupported statement before the zero-length input guard”. **Nine inconclusive runs**
+  (0 checks): eight `incomplete_run` on `request_budget_exceeded` and one
+  (negative-control#2) on `output_limit`. No provider quota/rate-limit/authentication failures;
+  no retries or fallback.
+- **Rates (Wilson 95%):** baseline operational 0/5 = 0% [0%–43%], semantic 0/3 = 0%
+  [0%–56%]; remove `mem-h01@1` operational 0/5 = 0% [0%–43%], semantic 0/3 = 0% [0%–56%];
+  negative control operational 0/5 = 0% [0%–43%], no conclusive runs (semantic no estimate).
+  **Effects vs baseline:** intervention semantic **+0 pp [−56, +56]** and operational **+0 pp
+  [−43, +43]** (`no_difference_observed`); negative control semantic no estimate, operational
+  **+0 pp [−43, +43]** (`insufficient_evidence`). **Formal conclusion: `no_supported_effect`** —
+  not proof of no effect; intervals approximate/wide/unadjusted.
+- **Tool calls (15 replays):** 148 total: 55 successful `apply_patch`, 1 `apply_patch` error
+  (`patch_no_match`), 33 `list_files`, 44 successful `read_file`, 1 `read_file` error
+  (`invalid_request`), 14 `search_files`.
+- **Manifests / recorded ordering:** source snapshot payload hash
+  `db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077`; actual payload order
+  `[mem-h01@1, doc-h02@1, mem-h05@1, dec-h03@1, conv-h04@1]` (P11C sorted set-check list was
+  `[conv-h04@1, dec-h03@1, doc-h02@1, mem-h01@1, mem-h05@1]`; actual payload/hash unchanged).
+  Baseline `itemsBefore/itemsAfter` identical with hash `db2a03…e478077`; intervention removes
+  `mem-h01@1`, leaving `[doc-h02@1, mem-h05@1, dec-h03@1, conv-h04@1]`, result hash
+  `b893d6830a7767650e18d8e85ef69d3c68cfdce2891caf303acc2b68189ef228`; negative control removes
+  `mem-h05@1`, leaving `[mem-h01@1, doc-h02@1, dec-h03@1, conv-h04@1]`, result hash
+  `002b600578b9fe521ed9b51a5fef5aac02adde1436f920697e7ccb9ae9022d72`.
+- **Report integrity:** schema 1, method `wilson95+newcombe-hybrid+min3@1`, report hash
+  `b636315a9d2cfe1d59422564d33b9b671fb23b911634e3cc31196ae09dc24aa9`; `pnpm lab:inspect` rebuilt
+  the report from rows **identically**; per-run cap 12, combined cap 180; stored protocol
+  `p11-controlled/p11-controlled-v1`; source pilot DB unchanged
+  `d703b9e5c4018faec7fa63e393f31880eac4c32273de8c28cc98637b3a8427fc`; investigation DB SHA-256
+  `dce0e84693f9fa648c5629d9872edfb43ab1b7bddbd486f8c82c8da4f1dabad4`.
+- **Sentry ingestion manually confirmed from maintainer screenshots:** trace
+  `b1ca4dd8fd954f038167082115ecb971`, **19.29 minutes** root, **359 spans, 30 logs, 60 metrics,
+  3 issues**; nested investigation/agent/model/tool hierarchy visible (3 issues recorded only as
+  the dashboard count, not interpreted). Root duration includes deliberate pacing; pacing is not
+  a span, and model span duration may include pacing wait. The source pilot trace is
+  `af009b2d1bed46b6958fe06231b7fa33` (1.16 min, 24 spans, 2 logs, 4 metrics, 0 issues).
+- **Limits:** static parse-only verification is pattern conformance, not runtime correctness;
+  supported syntax patterns only and helper behavior (`asRecord`/`readStdin`) unchecked;
+  constructed memories are not historical Fossel memories; one task/model, small denominators,
+  wide intervals, no causal claim; billed cost unmeasured; no further live experimentation
+  authorized.
 
 ## 1. Historical source (read-only, never a baseline repetition)
 

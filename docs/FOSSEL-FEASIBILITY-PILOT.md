@@ -2,10 +2,34 @@
 
 Protocol: **`p11-feasibility` / `p11-feasibility-v1`**
 Kind: **single-baseline feasibility pilot**, experimental-only.
-Status at declaration: **prepared, validated offline, awaiting live execution after green CI.**
-This protocol is separate from the original P11/P11B case study. It does not alter the original
-P11 configuration, scenario, verifier, results, database or any INCONCLUSIVE verdict. The
-historical six-request ceiling remains `6` for all historical scenarios and paths.
+Status: **completed exactly once; conclusive static FAIL (12/13 checks) and preserved as the
+P11D historical source.** The predeclared protocol and fingerprints below are retained as the
+record before execution. This protocol is separate from the original P11/P11B case study. It does
+not alter the original P11 configuration, scenario, verifier, results, database or any
+INCONCLUSIVE verdict. The historical six-request ceiling remains `6` for all historical scenarios
+and paths.
+
+## Actual live result (P11C, completed once; no rerun)
+
+- Run `5faa81a2-7c49-42c3-886a-cbcf04549d3a`; verifier **FAIL**, outcome `semantic_failure`,
+  **12/13 checks passed, 0 errored, 1 failed** (`parse-hook-payload.rule_1`,
+  `missing_required_pattern`, observed “unsupported statement before the zero-length input
+  guard”); **10/12 requests**, 9 tool calls; **90,725 input / 1,038 output tokens**; wall
+  **69,360 ms**, deliberate pacing **56,266 ms**, model-call time **12,533 ms**; no write scope.
+- Source snapshot `asm_9b5bee60-e366-487b-8f96-9edccb87423a`, payload hash
+  `db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077`, payload 1,863 chars.
+  **Ordering representation:** the predeclared `expectedBaselineRevisionIds` / set comparison is
+  sorted `[conv-h04@1, dec-h03@1, doc-h02@1, mem-h01@1, mem-h05@1]`; the recorded delivered order
+  in the snapshot is `[mem-h01@1, doc-h02@1, mem-h05@1, dec-h03@1, conv-h04@1]` (and is the same
+  `itemsBefore` order preserved in P11D manifests). The identical payload hash
+  `db2a03…e478077` confirms the actual order/content; the sorted list is only set comparison.
+- Eligible as a future investigation source and never counted as a baseline repetition; used
+  read-only by P11D. The FAIL is static pattern conformance, not runtime correctness; memories
+  are constructed experimental context, not historical Fossel memories; billed cost unmeasured.
+- **Sentry ingestion manually confirmed from maintainer screenshots:** trace
+  `af009b2d1bed46b6958fe06231b7fa33`, **1.16 minutes** root, **24 spans, 2 logs, 4 metrics, 0
+  issues**; the nested agent/model/tool hierarchy is visible. Model/agent span durations may
+  include deliberate pacing wait; pacing is not a separate span.
 
 ## 1. Objective
 

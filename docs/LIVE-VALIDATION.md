@@ -255,27 +255,62 @@ from Sentry: tool arguments and paths are never sent to Sentry. The verdict rema
 - The sealed scenario, verifier, budgets, benchmark seeds/results and P9B experiment database and
   conclusion were not changed.
 
-## P11 Fossel case study (predeclared in P11A, not executed)
+## P11 Fossel case study (P11B, P11C and P11D; complete)
 
-Preparation only: no live request, Sentry event or experiment run has been made for P11. The
-separate, predeclared protocol (selected public Fossel issue #184, frozen fixture and context
-conditions, three-condition 16-run schedule, combined 96-request ceiling, opt-in pacing at 8
-requests per minute and exact live command) is in [FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md).
-Live execution (P11B) awaits fresh explicit approval after the pre-live verifier-hardening
-amendment (revision `p11-hardened-1`, documented in the protocol). The P9B record below is
-unchanged.
+All three live P11 phases are recorded in detail in
+[FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md), [FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md)
+and [FOSSEL-CONTROLLED-INVESTIGATION.md](FOSSEL-CONTROLLED-INVESTIGATION.md). The task is authentic
+historical Fossel issue #184 (public revision `8d8a8e7`, MIT) on a minimal fixture; the five
+memories are deliberately constructed experimental context, **not historical Fossel memories**,
+and no claim is made that memory caused Fossel's original bug. The hardened verifier
+(`p11-hardened-1`, `1.0.0`) is static and parse-only; PASS/FAIL is pattern conformance, not
+runtime correctness. Billed cost was not measured.
 
-P11C is a separate, experimental-only single-baseline **feasibility pilot** under protocol
-`p11-feasibility-v1` (maximum 12 requests, unchanged fixture/task/original baseline context/model
-and hardened verifier, own isolated database). It is predeclared in
-[FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md) and does not alter the P11/P11B
-configurations, database or INCONCLUSIVE verdicts. P11D is a separate controlled investigation
-under `p11-controlled-v1` using the P11C conclusive FAIL as its historical source; it is
-predeclared in [FOSSEL-CONTROLLED-INVESTIGATION.md](FOSSEL-CONTROLLED-INVESTIGATION.md) and does
-not alter earlier experiments.
+- **P11B — original six-request investigation (preserved):** 16 runs (one source + 15 replays),
+  **96/96 requests**, all **INCONCLUSIVE** (0 checks, outcome `incomplete_run`,
+  `request_budget_exceeded`). Source trace `3323cc546f8d4c6abb90a471c5737fb8`, investigation trace
+  `6d1bd4ae3fc34113862613a04cae1c6e`; 520,816 input / 10,523 output tokens overall. Twelve of 16
+  runs applied both target patches, but patch success is not correctness and no verification
+  occurred. The original database and all INCONCLUSIVE verdicts are preserved; P11B Sentry
+  ingestion is not among the confirmed screenshots below, so no Sentry counts are claimed.
+- **P11C — feasibility pilot (`p11-feasibility-v1`):** one baseline run, conclusive static
+  **FAIL** (12/13 checks; `parse-hook-payload.rule_1`, `missing_required_pattern`), 10/12 requests,
+  90,725 input / 1,038 output tokens, wall 69,360 ms (deliberate pacing 56,266 ms; model-call time
+  12,533 ms), run `5faa81a2-7c49-42c3-886a-cbcf04549d3a`. It was eligible as and used as the
+  read-only P11D source, never a baseline repetition. **Sentry ingestion manually confirmed from
+  screenshots:** trace `af009b2d1bed46b6958fe06231b7fa33`, 1.16 minutes root, 24 spans, 2 logs, 4
+  metrics, 0 issues, nested agent/model/tool hierarchy visible.
+- **P11D — controlled investigation (`p11-controlled-v1`):** **15 replays, five per condition**
+  (baseline original context; remove `mem-h01@1`; negative control remove `mem-h05@1`), **155 of
+  180 approved replay requests**, **1,468,409 input / 19,172 output tokens**, **six conclusive
+  static verifier failures** (each 12/13 checks, `missing_required_pattern` on
+  `parse-hook-payload.rule_1`) and **nine inconclusive runs** (eight `request_budget_exceeded`,
+  one `output_limit`). Baseline **0/3 conclusive passes**, suspected-memory removal **0/3**,
+  negative control **no conclusive runs**; operational 0/5 each; semantic effect **0 pp [−56,
+  +56]**, operational **+0 pp [−43, +43]** (`no_difference_observed` for intervention;
+  `insufficient_evidence` for negative control); **formal conclusion `no_supported_effect`**. No
+  provider failures or retries. Replay wall 1,156,748 ms (~19.28 min) includes deliberate pacing
+  941,860 ms; measured provider model-call time 211,949 ms. `pnpm lab:inspect` rebuilt the stored
+  report from rows identically (report hash `b636315a…c24aa9`). **Sentry ingestion manually
+  confirmed from screenshots:** trace `b1ca4dd8fd954f038167082115ecb971`, 19.29 minutes root,
+  359 spans, 30 logs, 60 metrics, 3 issues, nested investigation/agent/model/tool hierarchy
+  visible (issues recorded as dashboard count only).
+
+Source-item ordering note: P11C's set comparison sorted expected/delivered IDs as
+`[conv-h04@1, dec-h03@1, doc-h02@1, mem-h01@1, mem-h05@1]`; the actual recorded payload order in
+P11C's snapshot and P11D's `itemsBefore` manifests is `[mem-h01@1, doc-h02@1, mem-h05@1,
+dec-h03@1, conv-h04@1]` with the same payload hash
+`db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077` (1,863 chars). See
+[FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md) for the intervention/negative-control hashes.
 
 ## Existing live evidence
 
+- P11D (2026-12-20): controlled Fossel investigation above, conclusion `no_supported_effect`,
+  trace confirmed in Sentry (19.29 min root, 359 spans, 30 logs, 60 metrics, 3 issues).
+- P11C (2026-12-20): Fossel feasibility pilot above, conclusive static FAIL, trace confirmed in
+  Sentry (1.16 min root, 24 spans, 2 logs, 4 metrics, 0 issues).
+- P11B (2026-12-20): original six-request Fossel investigation above, 16 INCONCLUSIVE runs
+  preserved; Sentry ingestion not among confirmed screenshots.
 - Live write-scope confirmation (2026-12-19, after PR #14): one incomplete run above, verifier
   `INCONCLUSIVE` (0 checks), two `write_scope_denied` rejections; Sentry ingestion manually
   confirmed (16 spans, 2 logs, 4 metrics, 2 issues; 34.24 s root duration).
@@ -287,7 +322,7 @@ not alter earlier experiments.
   `incomplete_run` (`request_budget_exceeded`). It is not a semantic failure. See
   [EVALUATION.md](EVALUATION.md).
 
-No other live counterfactual investigation has been completed.
+No further live experimentation is authorized; development is frozen.
 
 ## Predeclared plan (record of what was approved)
 
