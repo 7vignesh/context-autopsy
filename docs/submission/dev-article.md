@@ -58,7 +58,7 @@ Sentry's Vercel AI SDK integration creates model and tool spans. `packages/telem
 - **One investigation = one trace** (`context_autopsy.investigation`): a root span with four phases — source reconstruction, candidate analysis, intervention preparation, attribution calculation — and one `context_autopsy.replay` span per attempted run containing the agent, model and tool spans. Every replay shares the investigation trace ID; no model span is duplicated.
 - **Guard** (`context_autopsy.guard`): mode, policy version, decision/evidence counts, payload reduction and latency.
 
-An exact-key allowlist drops unknown attributes and bad values. Prompts, completions, memory text, source code, tool arguments, paths, revision IDs, hashes, verifier observations and credentials are never sent; canary tests run through the real SDK into an in-memory transport. A flush is not ingestion proof, so I confirmed both traces myself.
+An exact-key allowlist drops unknown attributes and bad values. Prompts, completions, memory text, source code, tool arguments, paths, revision IDs, hashes, verifier observations and credentials are never sent; canary tests run through the real SDK into an in-memory transport. A flush is not ingestion proof, so I confirmed the live traces I cite below in Sentry myself.
 
 ## What the Traces Showed
 
@@ -95,6 +95,33 @@ The source trace failed on an unintended change to `src/index.ts`; the live hypo
 I first validated it **OFFLINE with a scripted model**, same sealed scenario and unchanged verifier ([docs/FINAL-QA.md](https://github.com/7vignesh/context-autopsy/blob/main/docs/FINAL-QA.md)). Unrestricted, the script edits both files and fails `only-target-changed` (7/8). With scope `src/api.ts`, the `src/index.ts` edit is rejected, the valid API change remains, and the verifier passes 8/8. A failing patch changes no file and fails. That **SIMULATED / OFFLINE** validation covers the mechanism only, not model behavior.
 
 After PR #14 merged, I ran the one authorized **LIVE** confirmation with `gemini-3.1-flash-lite` (same scenario, budgets and scope; new isolated database; six-request ceiling). It used all six requests and ended **INCOMPLETE** (`request_budget_exceeded`) before verification: the verifier returned **INCONCLUSIVE** with no checks. The model attempted the out-of-scope `src/index.ts` edit twice; both calls were rejected as `write_scope_denied`, and only `src/api.ts` was written. Flush was `flushed` to trace `d186a55fd5b24e0095a9225887750cdb`, and I confirmed it in Sentry: 34.24 s root duration, 16 spans, 2 logs, 4 metrics and 2 issues. The waterfall shows the model/tool hierarchy, and one model call took 29.75 s of the run. The two rejections come from local tool history, since paths and arguments never go to Sentry. This incomplete run is not a PASS or FAIL, does not show the scope causes success or improves model behavior, and leaves the P9B **insufficient-evidence** conclusion unchanged.
+
+### Real-project follow-up: Fossel case study (LIVE observational evidence)
+
+The public dashboard, simulated remediation example and offline benchmark remain **SIMULATED** and are separate from this live follow-up. I ran a bounded real-project case study on my public Fossel repository (MIT), selecting the authentic historical issue **#184 — Ignore malformed hook input before opening the database** at revision `8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b` (tag `v2.3.2`). The fixture is a minimal isolated copy of the historical source files. The five context items are **deliberately constructed experimental memories, not historical Fossel memories**, and I do not claim that memory caused Fossel's original bug. The task, fixture, context, model (`gemini-3.1-flash-lite`) and hardened static verifier stayed fixed; verification is parse-only pattern conformance, **not runtime correctness**.
+
+- **P11B, original six-request investigation (preserved):** 16 runs (one source + 15 replays) used all 96 requests and every verdict was INCONCLUSIVE because no run reached verification before the six-request cap; 12/16 runs applied successful patch calls to both target files, but patch success is not correctness. All outcomes remain preserved and that source is not counted as a baseline repetition.
+- **P11C, feasibility pilot:** a separate experimental-only protocol (`p11-feasibility-v1`, 12 requests max) ran one baseline and reached a **conclusive static FAIL**: 12/13 checks passed, with `parse-hook-payload.rule_1` failing as `missing_required_pattern` (“unsupported statement before the zero-length input guard”). It used 10/12 requests and 90,725 input / 1,038 output tokens; wall time was 69,360 ms, deliberate pacing 56,266 ms and measured provider model-call time 12,533 ms. It was the read-only source for the controlled investigation.
+- **P11D, controlled investigation:** 15 replays, **five per condition** on the original frozen balanced schedule: baseline original context, intervention removing `mem-h01@1`, negative control removing `mem-h05@1` (same 12-request, 20-tool, 200,000-token, 2,048-output, 150,000 ms timeout and 7,500 ms global-pacing limits; no write scope, retries or fallback). It used **155 of 180 approved replay requests** and **1,468,409 input / 19,172 output tokens** across replays.
+
+| P11D condition     | Attempted | Conclusive (static FAIL) | Inconclusive | Conclusive passes (95% Wilson) | Pass among all attempted |
+| ------------------ | --------- | ------------------------ | ------------ | ------------------------------ | ------------------------ |
+| Baseline           | 5         | 3                        | 2            | 0/3 = 0% [0%–56%]              | 0/5 = 0% [0%–43%]        |
+| Remove `mem-h01@1` | 5         | 3                        | 2            | 0/3 = 0% [0%–56%]              | 0/5 = 0% [0%–43%]        |
+| Remove `mem-h05@1` | 5         | 0                        | 5            | No conclusive runs             | 0/5 = 0% [0%–43%]        |
+
+**Six conclusive static verifier failures** (each 12/13 checks, category `missing_required_pattern`) and **nine inconclusive runs** (eight `request_budget_exceeded`, one `output_limit`); no provider quota/rate-limit/authentication failure occurred and nothing was retried. Baseline and suspected-memory removal each had **0/3 conclusive passes**; the negative control had **no conclusive runs**. The semantic effect vs baseline was **0 pp [−56, +56]** (operational +0 pp [−43, +43], `no_difference_observed`); negative control was `insufficient_evidence` (operational +0 pp [−43, +43]). The formal conclusion is **`no_supported_effect`**: not proof that there is no effect, since intervals are wide, approximate and unadjusted. Billed cost was **unmeasured**.
+
+**Latency separation:** the 15 replays spent **1,156,748 ms wall time** (~19.28 min), of which **941,860 ms was deliberate request pacing**; measured provider model-call time was **211,949 ms** (the rest is tool/workspace/verification overhead). Pacing is not a Sentry span, and model spans may include the wait.
+
+Confirmed in Sentry from my screenshots (nested hierarchy visible):
+
+| Trace                         | Trace ID                           | Confirmed in Sentry                                      |
+| ----------------------------- | ---------------------------------- | -------------------------------------------------------- |
+| P11C feasibility pilot        | `af009b2d1bed46b6958fe06231b7fa33` | 1.16 min root, 24 spans, 2 logs, 4 metrics, 0 issues     |
+| P11D controlled investigation | `b1ca4dd8fd954f038167082115ecb971` | 19.29 min root, 359 spans, 30 logs, 60 metrics, 3 issues |
+
+These counts are manual dashboard observations from the maintainer's screenshots, not automated Sentry assertions; the three issues are noted only as the displayed count. The P11D report was rebuilt from stored rows identically (`pnpm lab:inspect`). Limitations: static pattern checks are not demonstrated runtime correctness and do not behaviorally verify helpers such as `asRecord`/`readStdin`; the memories are constructed experimental context, not historical Fossel memories; one task, one model and five repetitions per condition cannot support a failure-rate, causal or production-effectiveness claim. P11D is not benchmark data and does not change the SIMULATED dashboard.
 
 ## Traces and Screenshots
 

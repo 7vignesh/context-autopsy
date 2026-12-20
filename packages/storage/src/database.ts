@@ -180,13 +180,23 @@ export class Db {
     for (const migration of [...migrations].sort((a, b) => a.version - b.version)) {
       if (done.has(migration.version)) continue;
       try {
-        this.transaction(() => {
-          this.raw.exec(migration.sql);
-          this.run(
-            "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
-            [migration.version, migration.name, checksum(migration), new Date().toISOString()],
-          );
-        });
+        if (migration.disableForeignKeys === true) this.raw.exec("PRAGMA foreign_keys = OFF;");
+        try {
+          this.transaction(() => {
+            this.raw.exec(migration.sql);
+            if (migration.disableForeignKeys === true) {
+              const violations = this.raw.prepare("PRAGMA foreign_key_check").all();
+              if (violations.length > 0)
+                throw new Error("Foreign key check failed after migration");
+            }
+            this.run(
+              "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
+              [migration.version, migration.name, checksum(migration), new Date().toISOString()],
+            );
+          });
+        } finally {
+          if (migration.disableForeignKeys === true) this.raw.exec("PRAGMA foreign_keys = ON;");
+        }
       } catch (error) {
         throw new StorageError(
           "migration_failed",

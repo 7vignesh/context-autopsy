@@ -1,6 +1,6 @@
 # Evaluation
 
-Status: methodology and results. The offline benchmark has been run once in full as offline-v1.1; its 1440 executions are SIMULATED and committed in `benchmarks/results/offline-v1.1`. No real-model benchmark exists, and results are only ever produced by the benchmark runner. One small live counterfactual investigation was run later as exploratory evidence (P9B, partial, insufficient evidence); it is not a benchmark and is documented in [LIVE-VALIDATION.md](LIVE-VALIDATION.md).
+Status: methodology and results. The offline benchmark has been run once in full as offline-v1.1; its 1440 executions are SIMULATED and committed in `benchmarks/results/offline-v1.1`. No real-model benchmark exists, and results are only ever produced by the benchmark runner. Small live exploratory studies were run later: P9B (partial, insufficient evidence), the write-scope confirmation (incomplete/INCONCLUSIVE), and the P11 Fossel real-project case study (P11B preserved with 16 inconclusive runs; P11C conclusive static FAIL; P11D controlled investigation with formal conclusion `no_supported_effect`). None is a benchmark or a measured real-model failure rate; see [LIVE-VALIDATION.md](LIVE-VALIDATION.md) and the Fossel case-study documents.
 
 ## Goals
 
@@ -348,6 +348,101 @@ Seeds within one scenario are repeated measurements of one task, not independent
 A run writes `results.json` and `summary.md` into a new directory (default `.context-autopsy/bench/`, never tracked). The JSON holds the configuration, its fingerprint, provenance, the evidence phase, every execution record, the aggregates computed from those records, the privacy check and the limitations. `verifyResults` recomputes every aggregate from the records and checks the hash, the denominators, duplicate samples and evidence drift. The deterministic fingerprint leaves out wall-clock time, so two complete runs of one configuration give the same value. The Markdown is rendered from the JSON alone. Nothing in either file is typed in by hand.
 
 Every number from the simulation is labelled SIMULATED. Nothing here is a model failure rate or evidence of real-world protection.
+
+## P11 Fossel real-project case study (observational live evidence, not a benchmark)
+
+P11 is a separately predeclared, experimental-only real-project case study on the maintainer's public
+Fossel repository (`https://github.com/7vignesh/fossel`, MIT). The task is **authentic historical
+issue #184 — Ignore malformed hook input before opening the database** at revision
+`8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b` (tag `v2.3.2`), using a minimal isolated fixture copied
+from that revision (one export keyword added to `runHookCommand` for static inspection; license
+and provenance in the fixture). The five context items are **deliberately constructed experimental
+memories, not historical Fossel memories**, and no claim is made that memory caused Fossel's
+original historical bug. Fossel's working repository and production memory database were never
+modified. The task/fixture/context/model/verifier were held constant across P11B–P11D. All
+verifier outcomes are **static parse-only pattern checks** (hardened verifier `p11-hardened-1`,
+version `1.0.0`); they are not runtime correctness, and helper behavior such as `asRecord` or
+`readStdin` is not behaviorally checked. Billed cost was not measured.
+
+### P11B — original six-request investigation (preserved)
+
+A single predeclared source run plus 15 replays (baseline original context, remove `mem-h01@1`,
+remove `mem-h05@1`; five per condition) under the original scenario cap of six requests per run:
+**16 runs, 96/96 requests, all INCONCLUSIVE** with 0 verifier checks and outcome
+`incomplete_run` (`request_budget_exceeded`). Source trace `3323cc546f8d4c6abb90a471c5737fb8`,
+investigation trace `6d1bd4ae3fc34113862613a04cae1c6e`; 520,816 input / 10,523 output tokens
+overall. Twelve of 16 runs applied successful patch calls to both target files, but patch success
+is not correctness and no run reached verification. Every outcome and INCONCLUSIVE verdict is
+preserved in `.context-autopsy/p11-fossel/experiment.db`; P11B Sentry ingestion is not among the
+confirmed screenshots recorded for P11C/P11D.
+
+### P11C — single-baseline feasibility pilot
+
+A separate experimental-only protocol (`p11-feasibility-v1`) raised one baseline run's bounded cap
+to 12 requests / 20 tool calls / 200,000 tokens / 2,048 output tokens / 150,000 ms timeout with
+7,500 ms pacing, leaving the historical six-request ceiling unchanged. It produced a **conclusive
+static FAIL**: **12/13 checks passed, 0 errored, 1 failed** (`parse-hook-payload.rule_1`,
+`missing_required_pattern`, observed “unsupported statement before the zero-length input guard”);
+**10/12 requests**, **90,725 input / 1,038 output tokens**, 9 tool calls; wall **69,360 ms**,
+deliberate pacing **56,266 ms**, model-call time **12,533 ms**; verdict FAIL / `semantic_failure`.
+It was predeclared eligible as a future investigation source (never a baseline repetition) and
+became P11D's read-only historical source. Sentry ingestion was manually confirmed from the
+maintainer's screenshots: trace `af009b2d1bed46b6958fe06231b7fa33`, 1.16 min root, 24 spans, 2
+logs, 4 metrics, 0 issues, nested agent/model/tool hierarchy visible.
+
+### P11D — controlled counterfactual investigation (formal conclusion `no_supported_effect`)
+
+Protocol `p11-controlled-v1` snapshotted the P11C conclusive FAIL into a new isolated database
+(`.context-autopsy/p11-controlled/investigation.db`, preserving the pilot database) and ran **15
+controlled replays, five per condition**, on the original frozen balanced schedule (seed
+`p11-fossel-hook-1`; source excluded from baseline): baseline original context, intervention remove
+`mem-h01@1`, negative control remove `mem-h05@1`. Matched settings: 12 requests/run, 20 tools,
+200,000 tokens, 2,048 output tokens, 150,000 ms timeout, 7,500 ms global pacing, no operator
+write scope, zero retries, no fallback, no billing change. Actual use: **155 of 180 approved
+replay requests** (0 reserved), **1,468,409 input / 19,172 output tokens**, 148 replay tool calls.
+
+| Condition          | Attempted | Conclusive (FAIL) | Inconclusive | Pass | Operational pass (all attempted, 95% Wilson) | Semantic pass (conclusive, 95% Wilson) |
+| ------------------ | --------- | ----------------- | ------------ | ---- | -------------------------------------------- | -------------------------------------- |
+| Baseline           | 5         | 3                 | 2            | 0    | 0/5 = 0% [0%–43%]                            | 0/3 = 0% [0%–56%]                      |
+| Remove `mem-h01@1` | 5         | 3                 | 2            | 0    | 0/5 = 0% [0%–43%]                            | 0/3 = 0% [0%–56%]                      |
+| Remove `mem-h05@1` | 5         | 0                 | 5            | 0    | 0/5 = 0% [0%–43%]                            | No conclusive runs — no estimate       |
+
+- **Six conclusive static verifier failures** (baseline#1/#2/#5, intervention#1/#4/#5): each
+  12/13 checks passed, 0 errored, category `missing_required_pattern` on
+  `parse-hook-payload.rule_1`; **nine inconclusive runs** (0 checks): eight
+  `request_budget_exceeded` and one negative-control#2 `output_limit` at request 10. No provider
+  quota/rate-limit/authentication failure occurred; no retries.
+- **Effects vs baseline:** intervention semantic **+0 pp [−56, +56]**, operational **+0 pp
+  [−43, +43]**, assessment `no_difference_observed`; negative control semantic no estimate,
+  operational **+0 pp [−43, +43]**, assessment `insufficient_evidence`. **Formal conclusion:
+  `no_supported_effect`** — “No supported effect was found. This does not show that there is no
+  effect: the intervals may be too wide to rule one out.” Intervals are Wilson/Newcombe
+  approximations, unadjusted for two comparisons and wide with small N.
+- **Latency separation:** replay wall time **1,156,748 ms** (~19.28 min) includes deliberate
+  pacing **941,860 ms**; measured provider model-call time **211,949 ms**; remainder is
+  tool/workspace/verification overhead. Pacing audit: 155 starts, minimum spacing 7,501 ms, max 8
+  in any 60,000 ms window, compliant.
+- **Manifests and ordering:** P11C's sorted set-comparison list
+  (`[conv-h04@1, dec-h03@1, doc-h02@1, mem-h01@1, mem-h05@1]`) differs from the actual recorded
+  payload order `[mem-h01@1, doc-h02@1, mem-h05@1, dec-h03@1, conv-h04@1]` preserved in the
+  snapshot and P11D `itemsBefore`; payload hash
+  `db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077` (1,863 chars) is identical in
+  both, confirming the same content/order. Baseline result hash `db2a03…e478077`; intervention
+  result hash `b893d683…189ef228`; negative-control result hash `002b6005…e9022d72`.
+- **Report integrity:** `pnpm lab:inspect` reproduced the stored investigation report
+  (`inv_7c88d9b9-cb1d-4f1b-9d3c-ee6dc1a62fee`, `wilson95+newcombe-hybrid+min3@1`, hash
+  `b636315a9d2cfe1d59422564d33b9b671fb23b911634e3cc31196ae09dc24aa9`) from rows identically;
+  baseline fidelity and matched settings passed; source pilot DB unchanged
+  (`d703b9e5…427fc`).
+- **Confirmed Sentry evidence:** P11D trace `b1ca4dd8fd954f038167082115ecb971`, 19.29 minutes
+  root, 359 spans, 30 logs, 60 metrics, 3 issues; nested investigation/agent/model/tool hierarchy
+  visible; issues recorded as dashboard count only. The root duration includes deliberate pacing;
+  pacing is not a span and model span durations may include pacing wait.
+
+Limits: one task, one model (`gemini-3.1-flash-lite`), five repetitions per condition; static
+pattern conformance is not runtime correctness; constructed memories are not historical Fossel
+memories; no causal or general-effectiveness claim; billed cost unmeasured. The public dashboard
+and offline benchmark remain **SIMULATED** and do not use P11 live data.
 
 ## Reproducibility requirements
 

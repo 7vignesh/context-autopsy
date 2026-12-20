@@ -1,15 +1,133 @@
-# P11 Fossel real-world case study (preparation and predeclared protocol)
+# P11 Fossel real-world case study
 
-Status: **P11A preparation complete (including the 2026-12-20 verifier hardening amendment);
-P11B live execution not started and awaiting fresh explicit approval.** No live model request, no
-Sentry event, no billing change and no real-code execution were made in P11A or during the P11B
-preflight. Everything described here is either committed configuration/fixture data or
-**SIMULATED / OFFLINE** validation. Branch: `feat/p11-fossel-case-study` (draft PR #16).
+Status: **complete and frozen.** P11A prepared the case study (with a pre-live verifier-hardening
+amendment); P11B ran the original single six-request investigation; P11C ran the separate
+conclusive feasibility pilot; P11D ran the controlled counterfactual investigation from that
+conclusive FAIL source. All results and earlier experiments are preserved; no further live
+requests, experiments or feature changes are authorized. The predeclared protocol below is kept as
+the record, with the actual results recorded in the next section.
 
-This milestone exists only to prepare a controlled, repeated real-model case study on a task
-derived from the maintainer's public Fossel project. It does not redesign Context Autopsy, change
-the sealed benchmark, or modify any earlier milestone, scenario, result, seed, budget or live
-record (P9B and the live write-scope confirmation are unchanged).
+This milestone tests a task derived from the maintainer's public Fossel project. It does not
+redesign Context Autopsy, change the sealed benchmark, or modify any earlier milestone, scenario,
+result, seed, budget or live record (P9B and the live write-scope confirmation are unchanged).
+
+## Final P11 results (recorded 2026-12-20)
+
+### Authentic historical task and constructed context
+
+- **Authentic historical code:** Fossel issue **#184 — Ignore malformed hook input before opening
+  the database** (fix PR #190) at public revision `8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b`
+  (tag `v2.3.2`, MIT). The fixture is a minimal committed copy of `src/lib/hook.ts` and
+  `src/cli.ts` (with one export keyword added to `runHookCommand` for static inspection; license
+  and provenance are in the fixture). Fossel's working repository and production memory database
+  were never modified.
+- **Constructed experimental memories:** the five context items are deliberately authored for this
+  study and are **not historical Fossel memories**. `mem-h01@1` is the suspected guidance item;
+  `mem-h05@1` is the unrelated comparable negative control. No claim is made that faulty memory
+  caused Fossel's original historical bug.
+- **Task/fixture/context hash:** task `bcd4f249…a2960c`; fixture
+  `e383251de20cda26f19b95404e99b9429f5f8f60000b069e7682bfed790b1eb5`; scenario
+  `8868e62eda028d3666c272d83a46bb25adb917bc8347bac7aed1f0ac4af38f79`; hardened static verifier
+  `1.0.0` / `p11-hardened-1`, spec SHA-256 `35ab5db97087c6e9650d6be10efe3d136f31a15aef2ecf4a89382dd63af211af`.
+
+### P11B — original six-request investigation (preserved)
+
+One source run plus 15 replays (baseline, remove `mem-h01@1`, remove `mem-h05@1`, five each) ran
+once before the feasibility redesign: **16 runs, 96/96 requests** (source 6; replays 90), all
+**INCONCLUSIVE** with 0 checks and outcome `incomplete_run` (`request_budget_exceeded`). Source run
+`2c02ddaa-8c2a-4bb6-9673-1d1be235d664` (trace `3323cc546f8d4c6abb90a471c5737fb8`) used 38,876
+input/792 output tokens in 39,790 ms wall (30,953 ms pacing, 8,585 ms model calls); replays used
+481,940 input/9,731 output tokens in 674,439 ms wall (558,436 ms pacing, 114,480 ms model calls).
+Twelve of 16 runs applied successful `apply_patch` calls to both target files, but patch success is
+not correctness and no run reached verification. The original database and all INCONCLUSIVE
+verdicts are preserved unchanged. P11B Sentry ingestion does not appear among the confirmed
+screenshots recorded for P11C/P11D; no Sentry counts are claimed for P11B here.
+
+### P11C — single-baseline feasibility pilot
+
+Protocol `p11-feasibility-v1`, one baseline run from the unchanged fixture/task/context/model/
+verifier, 12-request bound: **conclusive static FAIL**, 12/13 checks passed, 0 errored, one check
+failed (`parse-hook-payload.rule_1`, category `missing_required_pattern`, observed “unsupported
+statement before the zero-length input guard”); 10/12 requests; **90,725 input / 1,038 output
+tokens**; wall **69,360 ms**, deliberate pacing **56,266 ms**, model-call time **12,533 ms**; run
+`5faa81a2-7c49-42c3-886a-cbcf04549d3a`; snapshot `asm_9b5bee60-e366-487b-8f96-9edccb87423a`;
+payload hash `db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077`. It was ruled
+eligible as a future investigation source (never counted as a baseline repetition) and was used
+read-only by P11D. Sentry ingestion was manually confirmed from the maintainer's screenshots:
+trace `af009b2d1bed46b6958fe06231b7fa33`, **1.16 minutes** root, **24 spans, 2 logs, 4 metrics,
+0 issues**; the nested agent/model/tool hierarchy is visible. The FAIL is static pattern
+conformance, not runtime correctness; billed cost was unmeasured.
+
+### P11D — controlled counterfactual investigation
+
+Protocol `p11-controlled-v1` used the P11C conclusive FAIL as its historical source (read-only;
+separate investigation database preserving the pilot database). **15 controlled replays, five per
+condition** were attempted on the original frozen balanced schedule (source excluded from
+baseline): baseline original context; intervention remove `mem-h01@1`; negative control remove
+`mem-h05@1`. Matched limits: 12 model requests/run, 20 tool calls, 200,000 tokens, 2,048 output
+tokens, 150,000 ms timeout, 7,500 ms global pacing, no operator write scope, zero retries, no
+fallback, no billing change. The run used **155 of 180 approved replay requests** (0 reserved) and
+**1,468,409 input / 19,172 output tokens** across replays; 148 replay tool calls (55 successful
+patches, 1 `patch_no_match` error, 33 listings, 44 successful reads, 1 `invalid_request` read
+error, 14 searches).
+
+| Condition          | Attempted | Conclusive | Incomplete | Pass | Operational pass (all attempted) | Semantic pass (conclusive)       |
+| ------------------ | --------- | ---------- | ---------- | ---- | -------------------------------- | -------------------------------- |
+| Baseline           | 5         | 3 FAIL     | 2          | 0    | 0/5 = 0% [0%–43%]                | 0/3 = 0% [0%–56%]                |
+| Remove `mem-h01@1` | 5         | 3 FAIL     | 2          | 0    | 0/5 = 0% [0%–43%]                | 0/3 = 0% [0%–56%]                |
+| Remove `mem-h05@1` | 5         | 0          | 5          | 0    | 0/5 = 0% [0%–43%]                | No conclusive runs — no estimate |
+
+- **Six conclusive static verifier failures** (baseline#1/#2/#5 and intervention#1/#4/#5): each
+  12/13 checks passed, 0 errored, category `missing_required_pattern` on
+  `parse-hook-payload.rule_1` (“unsupported statement before the zero-length input guard”).
+- **Nine inconclusive runs** (0 checks): eight `incomplete_run` on `request_budget_exceeded`, one
+  (negative-control#2) on `output_limit` at request 10. No provider quota, rate-limit or
+  authentication failure occurred; no retries.
+- **Effect on intervention vs baseline:** semantic **+0 pp [−56, +56]** (`no_difference_observed`),
+  operational **+0 pp [−43, +43]** (`no_difference_observed`). Negative control: semantic no
+  estimate, operational **+0 pp [−43, +43]** (`insufficient_evidence`). **Formal conclusion:
+  `no_supported_effect`** — not proof that there is no effect; intervals are approximate, wide and
+  unadjusted for two comparisons.
+- **Latency separation:** replay wall time **1,156,748 ms** (~19.28 min) includes deliberate
+  pacing **941,860 ms**; measured provider model-call time was **211,949 ms**. The remaining time
+  is tool/workspace/verification overhead. Sentry root duration includes deliberate pacing; pacing
+  is not a span and model span durations may include pacing wait.
+- **Report integrity:** investigation `inv_7c88d9b9-cb1d-4f1b-9d3c-ee6dc1a62fee`, state
+  `completed`, evidence `live`, source FAIL non-diagnostic/comparable, baseline fidelity passed,
+  matched settings passed, report schema 1 / method `wilson95+newcombe-hybrid+min3@1`, hash
+  `b636315a9d2cfe1d59422564d33b9b671fb23b911634e3cc31196ae09dc24aa9`; `pnpm lab:inspect` rebuilt
+  the stored report from rows **identically**. Stored protocol `p11-controlled/p11-controlled-v1`;
+  per-run cap 12, combined cap 180; source pilot DB SHA-256 unchanged
+  `d703b9e5c4018faec7fa63e393f31880eac4c32273de8c28cc98637b3a8427fc`; investigation DB SHA-256
+  `dce0e84693f9fa648c5629d9872edfb43ab1b7bddbd486f8c82c8da4f1dabad4`.
+
+### Source-item ordering representation (P11C versus P11D)
+
+The P11C configuration/output check compares **sets** of delivered revision IDs using a sorted
+list: `[conv-h04@1, dec-h03@1, doc-h02@1, mem-h01@1, mem-h05@1]`. The actual recorded payload
+order in the P11C `assembly_snapshots.included_json` is **`[mem-h01@1, doc-h02@1, mem-h05@1,
+dec-h03@1, conv-h04@1]`** with 1,863 payload characters and payload hash
+`db2a03f37d48004fa0a6d9282fe25e456be1ae477cfa8b50ba25cd389e478077`. P11D preserves that same
+actual order in its source snapshot and in every condition's `itemsBefore`; its baseline manifest
+result hash equals the source hash `db2a03…e478077`. Its intervention manifest removes
+`mem-h01@1`, leaving `[doc-h02@1, mem-h05@1, dec-h03@1, conv-h04@1]` with result payload hash
+`b893d6830a7767650e18d8e85ef69d3c68cfdce2891caf303acc2b68189ef228`; the negative-control manifest
+removes `mem-h05@1`, leaving `[mem-h01@1, doc-h02@1, dec-h03@1, conv-h04@1]` with result payload
+hash `002b600578b9fe521ed9b51a5fef5aac02adde1436f920697e7ccb9ae9022d72`. Both protocols thus use
+the same recorded payload order/content; the sorted representation was only a set-comparison
+convenience, not a different delivery order.
+
+### Confirmed Sentry evidence and remaining limitations
+
+P11C trace `af009b2d1bed46b6958fe06231b7fa33`: 1.16 minutes, 24 spans, 2 logs, 4 metrics, 0
+issues. P11D trace `b1ca4dd8fd954f038167082115ecb971`: 19.29 minutes, 359 spans, 30 logs, 60
+metrics, 3 issues. Both were manually confirmed from the maintainer's screenshots; the nested
+investigation/agent/model/tool hierarchy is visible. Counts are manual observations, not automated
+Sentry assertions; issues are reported only as the dashboard count. Limitations: static
+parse-only verifier (supported syntax patterns; not runtime correctness; helper behavior such as
+`asRecord`/`readStdin` unchecked), constructed memories not historical Fossel memories, one task
+and one model, small denominators/wide intervals, no causal claim, billed cost unmeasured, no
+further live experimentation authorized.
 
 ## 1. Selected Fossel issue
 

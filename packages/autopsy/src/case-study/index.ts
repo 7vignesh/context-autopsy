@@ -89,3 +89,37 @@ export {
   runFosselFeasibility,
 } from "./feasibility-run.js";
 export type { FeasibilityArgs, FeasibilityRunContext } from "./feasibility-run.js";
+export {
+  CONTROLLED_CONFIG_FILE,
+  CONTROLLED_DEFAULT_DB,
+  CONTROLLED_DIR,
+  CONTROLLED_EXPERIMENT_ID,
+  CONTROLLED_INVESTIGATION_REQUEST_CAP,
+  CONTROLLED_REPETITIONS,
+  CONTROLLED_SCHEMA_VERSION,
+  CONTROLLED_SOURCE_DATABASE,
+  CONTROLLED_SOURCE_DATABASE_SHA256,
+  CONTROLLED_SOURCE_PAYLOAD_HASH,
+  CONTROLLED_SOURCE_PROTOCOL,
+  CONTROLLED_SOURCE_RUN_ID,
+  CONTROLLED_SOURCE_SNAPSHOT_ID,
+  CONTROLLED_SOURCE_TRACE_ID,
+  CONTROLLED_SOURCE_VERDICT,
+  ControlledProtocolError,
+  buildFosselControlled,
+  controlledPolicy,
+  loadFosselControlled,
+  writeFosselControlled,
+} from "./controlled.js";
+export type {
+  BuiltFosselControlled,
+  ControlledSourceConfig,
+  FosselControlledConfig,
+  LoadedFosselControlled,
+} from "./controlled.js";
+export {
+  buildControlledLiveCommand,
+  parseControlledArgs,
+  runFosselControlled,
+} from "./controlled-run.js";
+export type { ControlledArgs, ControlledRunContext } from "./controlled-run.js";

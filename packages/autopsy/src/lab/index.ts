@@ -32,13 +32,21 @@ export {
 } from "./simulated.js";
 export type { Quality } from "./simulated.js";
 export {
+  CONTROLLED_PROTOCOL_ID,
+  CONTROLLED_PROTOCOL_VERSION,
   FEASIBILITY_MAX_MODEL_CALLS,
   FEASIBILITY_PROTOCOL_ID,
   FEASIBILITY_PROTOCOL_VERSION,
   effectiveBudgets,
   experimentalProtocolBudgets,
 } from "./budgets.js";
-export type { BudgetCaps, Budgets, ExperimentalProtocolBudget } from "./budgets.js";
+export type {
+  BudgetCaps,
+  Budgets,
+  ExperimentalProtocolBudget,
+  ExperimentalProtocolId,
+  ExperimentalProtocolVersion,
+} from "./budgets.js";
 export { claimsSuccess, describeAgentReport } from "./report.js";
 export type { AgentReport } from "./report.js";
 export { previewContext } from "./preview.js";
