@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P11A Fossel case-study preparation (offline only; P11B live execution awaits explicit approval).** P0 to P10 are complete and merged; the DEV article has not been published.
+Current milestone: **P11C Fossel feasibility pilot (experimental-only `p11-feasibility-v1`).** P0 to P10 are complete and merged; P11A/P11B remain recorded and unaltered; the DEV article has not been published.
 
 ## Dependency overview
 
@@ -173,3 +173,16 @@ Acceptance:
 - Mandatory stopping point: no live model request, Sentry event, billing or 96-request execution in P11A.
 
 Status: P11A prepared on branch `feat/p11-fossel-case-study` (draft PR #16); no live P11 request made. Issue #184 selected (smallest, statically verifiable parser + guard fix) over #185 and #189. Fixture `benchmarks/fixtures/fossel-hook-input` from public Fossel revision `8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b` (MIT, provenance recorded); five deliberately constructed context items distinguish suspected `mem-h01@1` and negative control `mem-h05@1`. Frozen configuration and sealed scenarios in `experiments/fossel-hook-input/`; opt-in `RequestPacer` (8 rpm, 7,500 ms minimum spacing, shared across source + all replays), sealed timeout 60,000 + 45,000 = 105,000 ms; migration 8 stores pacing wait and model call time separately. A pre-live hardening amendment (2026-12-20, before any observation) replaced loose verifier call checks with conservative control-flow and parser rules (`early_return_if_null` and `json_object_or_null`, case-study verifier revision `p11-hardened-1`), rejected the previously identified false positives, regenerated the scenario/control hashes, and left the task, fixture, context, conditions, schedule, budgets and 96-request ceiling unchanged. Offline demo (`pnpm demo:fossel`), adversarial tests, dry run (`pnpm lab:case-study`), `pnpm validate` and web builds/tests pass with no credentials, network, Sentry or database. P11B awaits fresh approval. Predeclared protocol and exact P11B live command: [FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md).
+
+## P11C: Fossel case-study feasibility pilot (experimental-only protocol)
+
+Depends on: P11A/P11B. Preserves the original P11/P11B experiment and all INCONCLUSIVE verdicts.
+
+Acceptance:
+
+- Declare a separate versioned experimental protocol (`p11-feasibility-v1`) allowing at most 12 model requests for one baseline pilot, without changing the historical six-request ceiling or any historical configuration.
+- Use the identical historical fixture, task, original baseline context, provider, model and hardened verifier (`p11-hardened-1`); retain 7,500 ms pacing; predeclare bounded token, tool and timeout limits accounting for accumulated full-file context and pacing and verify environment caps cannot override them; zero retries, no fallback, no billing changes, new isolated database.
+- Predeclare that the pilot may serve as a new investigation source only if it reaches an independent conclusive PASS/FAIL verdict and satisfies all provenance requirements; never counted as a baseline repetition; PASS and FAIL equally acceptable.
+- Validate offline (ceiling, pacing, cancellation, provenance, regression compatibility), record protocol/fingerprints before live execution, obtain green CI, then execute exactly one live baseline pilot and report; stop after reporting whether PASS, FAIL or INCONCLUSIVE.
+
+Status (predeclared before live execution): protocol/config generated in `experiments/fossel-feasibility/config.json` (SHA-256 `9edd4ad74558deb5971151248d722c3ab0d2b36f23a234c9719d96168ff06187`); offline tests and dry run pass; historical P11/P11B config, scenarios, verifier rules, database and verdicts are unchanged. The live baseline pilot has not been executed at this declaration point. See [FOSSEL-FEASIBILITY-PILOT.md](FOSSEL-FEASIBILITY-PILOT.md).

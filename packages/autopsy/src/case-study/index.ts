@@ -58,3 +58,34 @@ export {
   fosselBadResponses,
   fosselGoodResponses,
 } from "./simulated.js";
+export {
+  FEASIBILITY_BASE_TIMEOUT_MS,
+  FEASIBILITY_CONFIG_FILE,
+  FEASIBILITY_DIR,
+  FEASIBILITY_EXPERIMENT_ID,
+  FEASIBILITY_MAX_MODEL_REQUESTS,
+  FEASIBILITY_MAX_OUTPUT_TOKENS,
+  FEASIBILITY_MAX_TOOL_CALLS,
+  FEASIBILITY_MAX_TOTAL_TOKENS,
+  FEASIBILITY_PACING,
+  FEASIBILITY_PACING_ALLOWANCE_MS,
+  FEASIBILITY_RUN_BUDGETS,
+  FEASIBILITY_RUN_TIMEOUT_MS,
+  FEASIBILITY_SCHEMA_VERSION,
+  FeasibilityProtocolError,
+  buildFosselFeasibility,
+  loadFosselFeasibility,
+  writeFosselFeasibility,
+} from "./feasibility.js";
+export type {
+  BuiltFosselFeasibility,
+  FosselFeasibilityConfig,
+  LoadedFosselFeasibility,
+} from "./feasibility.js";
+export {
+  FEASIBILITY_DEFAULT_DB,
+  buildFeasibilityLiveCommand,
+  parseFeasibilityArgs,
+  runFosselFeasibility,
+} from "./feasibility-run.js";
+export type { FeasibilityArgs, FeasibilityRunContext } from "./feasibility-run.js";

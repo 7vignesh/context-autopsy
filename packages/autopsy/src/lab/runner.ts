@@ -21,8 +21,9 @@ import type { Telemetry } from "@context-autopsy/telemetry";
 import { inconclusiveVerdict, verify } from "@context-autopsy/verifier";
 import type { Verdict } from "@context-autopsy/verifier";
 import type { LoadedScenario } from "./load.js";
-import { effectiveBudgets } from "./budgets.js";
-import type { BudgetCaps } from "./budgets.js";
+import { ScenarioError } from "./load.js";
+import { effectiveBudgets, experimentalProtocolBudgets } from "./budgets.js";
+import type { BudgetCaps, ExperimentalProtocolBudget } from "./budgets.js";
 import { describeAgentReport } from "./report.js";
 import type { AgentReport } from "./report.js";
 
@@ -40,9 +41,14 @@ export interface RunScenarioOptions {
   readonly resultsDb: Db;
   /**
    * Caps on top of the scenario budgets. The run uses the lower of each. Invalid caps are rejected
-   * before any request is made.
+   * before any request is made. Cannot be combined with experimentalProtocolBudget.
    */
   readonly budgetCaps?: BudgetCaps;
+  /**
+   * Experimental-only budget override for an explicitly versioned protocol. It is never available
+   * to normal scenarios, replays or benchmarks, which keep the historical six-request ceiling.
+   */
+  readonly experimentalProtocolBudget?: ExperimentalProtocolBudget;
   /**
    * Deliver this snapshot unchanged instead of retrieving. Used by replays. Ground-truth fault
    * IDs are then neither tracked nor stored: a replay never sees them.
@@ -95,8 +101,17 @@ export interface ScenarioRunResult {
  */
 export async function runScenario(options: RunScenarioOptions): Promise<ScenarioRunResult> {
   const { scenario, fixtureDir } = options.loaded;
-  // Fails before any workspace, database or model request if a cap is invalid.
-  const budgets = effectiveBudgets(scenario.budgets, options.budgetCaps);
+  // Fails before any workspace, database or model request if a cap or protocol budget is invalid.
+  if (options.experimentalProtocolBudget !== undefined && options.budgetCaps !== undefined) {
+    throw new ScenarioError(
+      "invalid",
+      "experimentalProtocolBudget cannot be combined with budgetCaps",
+    );
+  }
+  const budgets =
+    options.experimentalProtocolBudget === undefined
+      ? effectiveBudgets(scenario.budgets, options.budgetCaps)
+      : experimentalProtocolBudgets(options.experimentalProtocolBudget);
   const startedAt = new Date().toISOString();
 
   const baseline = await Workspace.create(

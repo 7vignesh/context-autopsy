@@ -37,7 +37,9 @@
     "fixture:web": "tsx scripts/dashboard-fixture.ts simulated && tsx scripts/dashboard-fixture.ts live",
     "lab:inspect": "tsx scripts/lab-inspect.ts",
     "lab:case-study": "tsx scripts/lab-case-study.ts",
+    "lab:feasibility": "tsx scripts/lab-feasibility.ts",
     "case-study:build": "tsx scripts/case-study-build.ts",
+    "feasibility:build": "tsx scripts/case-study-feasibility-build.ts",
     "build:web:static": "tsx scripts/build-web-static.ts"
   },
   "devDependencies": {
