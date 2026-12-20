@@ -28,6 +28,8 @@ function fakeRun(overrides: Partial<AgentRunResult>): AgentRunResult {
     toolHistory: [],
     tokens: { limit: undefined, used: 2, overshoot: false },
     modelCalls: 2,
+    pacingWaitMs: 0,
+    modelCallMs: 1,
     toolCalls: [{ toolCallId: "1", toolName: SMOKE_TOOL_NAME, status: "success" }],
     toolOutputs: [{ toolName: SMOKE_TOOL_NAME, output: { architectureVersion: version } }],
     usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },

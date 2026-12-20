@@ -77,6 +77,28 @@ export const bodyRuleSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("no_return_null"), category }),
   z.strictObject({
+    kind: z.literal("early_return_if_null"),
+    /** Local variable that must be declared from the parser call and tested for null. */
+    identifier,
+    /** Callee that must initialize the guarded variable on a reachable path. */
+    initializedFrom: identifier,
+    /** Callee whose result must reach the parsed variable (for example, the stdin reader). */
+    inputCall: identifier.optional(),
+    /** Callee tested in the guard condition alongside the null check (for example, a stop guard). */
+    guardCallee: identifier,
+    /** Calls that must run only after the guarded early return on the reachable path. */
+    before: z.array(identifier).min(1).max(8),
+    category,
+  }),
+  z.strictObject({
+    kind: z.literal("json_object_or_null"),
+    /** Parameter holding the raw input text. */
+    parameter: identifier,
+    /** Helper that returns a record for JSON objects and null for every other value. */
+    helper: identifier,
+    category,
+  }),
+  z.strictObject({
     kind: z.literal("requires_operator"),
     operators: z.array(z.enum(["*", "/", "+", "-"])).min(1),
     category,

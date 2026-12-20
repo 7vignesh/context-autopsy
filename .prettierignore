@@ -9,3 +9,4 @@ benchmarks/scenarios
 benchmarks/configs
 
 apps/web/out
+experiments/fossel-hook-input

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ContextError, applyIntervention } from "@context-autopsy/context";
 import type { InterventionResult, InterventionSpec } from "@context-autopsy/context";
-import type { AgentModel } from "@context-autopsy/agent";
+import type { AgentModel, RequestPacer } from "@context-autopsy/agent";
 import type { Db } from "@context-autopsy/storage";
 import type { Telemetry } from "@context-autopsy/telemetry";
 import type { LoadedScenario } from "../lab/load.js";
@@ -21,6 +21,8 @@ export interface ReplayRunOptions {
   readonly signal?: AbortSignal;
   readonly tempParent?: string;
   readonly runId?: string;
+  /** Optional shared pacer applied at the model-request boundary. Omitted: no pacing. */
+  readonly pacing?: RequestPacer;
 }
 
 export interface ReplayRunResult {
@@ -83,6 +85,7 @@ export async function runReplay(options: ReplayRunOptions): Promise<ReplayRunRes
     conversationId,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
     ...(options.tempParent !== undefined ? { tempParent: options.tempParent } : {}),
+    ...(options.pacing !== undefined ? { pacing: options.pacing } : {}),
   });
   return { runId, conversationId, intervention, run };
 }

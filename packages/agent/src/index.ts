@@ -9,6 +9,13 @@ export type { LlmConfig, ProviderName } from "./config.js";
 export { AgentError, RequestBudgetExceededError, classifyError } from "./errors.js";
 export type { FailureClass } from "./errors.js";
 export { createLanguageModel } from "./provider.js";
+export { DEFAULT_PACING_WINDOW_MS, RequestPacer, checkPacing } from "./pacing.js";
+export type {
+  PacingAcquisition,
+  PacingCheck,
+  PacingCheckOptions,
+  RequestPacerOptions,
+} from "./pacing.js";
 export { runToolAgent } from "./runner.js";
 export type { AgentLimits, AgentRunOptions, AgentRunResult, ToolCallRecord } from "./runner.js";
 export {

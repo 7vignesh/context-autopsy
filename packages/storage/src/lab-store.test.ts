@@ -117,6 +117,26 @@ describe("SqliteLabStore", () => {
     ).toThrow();
   });
 
+  it("stores pacing wait and model call time separately from wall latency", () => {
+    const { db, store } = setup();
+    store.startRun(run("run-1"));
+    store.startRun(run("run-2"));
+    const labs = new SqliteLabStore(db);
+    const paced = labs.recordExecution(
+      execution("run-1", { pacingWaitMs: 15000, modelCallMs: 420 }),
+      verdict,
+    );
+    const unpaced = labs.recordExecution(execution("run-2"), verdict);
+    expect(labs.getExecution(paced)).toMatchObject({ pacingWaitMs: 15000, modelCallMs: 420 });
+    expect(labs.getExecution(unpaced)?.pacingWaitMs).toBeUndefined();
+    expect(labs.getExecution(unpaced)?.modelCallMs).toBeUndefined();
+    expect(
+      db.get("SELECT pacing_wait_ms, model_call_ms FROM lab_executions WHERE execution_id = ?", [
+        paced,
+      ]),
+    ).toEqual({ pacing_wait_ms: 15000, model_call_ms: 420 });
+  });
+
   it("keeps executions and verdicts immutable", () => {
     const { db, store } = setup();
     store.startRun(run("run-1"));
@@ -193,8 +213,11 @@ describe("SqliteLabStore", () => {
     readOnly.close();
 
     const migrated = track(Db.open({ path }));
-    expect(migrated.schemaVersion()).toBe(7);
-    expect(new SqliteLabStore(migrated).getExecution("exe_legacy")?.writeScope).toBeUndefined();
+    expect(migrated.schemaVersion()).toBe(8);
+    const legacy = new SqliteLabStore(migrated).getExecution("exe_legacy");
+    expect(legacy?.writeScope).toBeUndefined();
+    expect(legacy?.pacingWaitMs).toBeUndefined();
+    expect(legacy?.modelCallMs).toBeUndefined();
     expect(
       migrated.get(
         "SELECT write_scope_json FROM lab_executions WHERE execution_id = 'exe_legacy'",

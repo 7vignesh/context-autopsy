@@ -34,6 +34,10 @@ export interface LabExecutionRecord {
    * an empty list is read-only. Local metadata only; never sent to Sentry.
    */
   readonly writeScope?: readonly string[] | undefined;
+  /** Deliberate pacing wait before provider requests, when measured. */
+  readonly pacingWaitMs?: number | undefined;
+  /** Time spent inside provider calls, excluding pacing wait, when measured. */
+  readonly modelCallMs?: number | undefined;
 }
 
 export interface VerdictRecord {
@@ -56,6 +60,8 @@ export interface StoredExecution extends LabExecutionRecord {
 
 const text = (v: unknown): string | undefined =>
   v === null || v === undefined ? undefined : String(v);
+const optionalNumber = (v: unknown): number | undefined =>
+  v === null || v === undefined ? undefined : Number(v);
 const json = (v: unknown): unknown => JSON.parse(String(v));
 
 /** Historical rows have no column or a NULL value; both mean the default unrestricted writes. */
@@ -88,6 +94,8 @@ function toStored(row: Row, verdictRow: Row): StoredExecution {
     selection: json(row["selection_json"]),
     budgets: json(row["budgets_json"]),
     writeScope: parseWriteScope(row["write_scope_json"]),
+    pacingWaitMs: optionalNumber(row["pacing_wait_ms"]),
+    modelCallMs: optionalNumber(row["model_call_ms"]),
     verdict: {
       verdictId: String(verdictRow["verdict_id"]),
       verifierVersion: String(verdictRow["verifier_version"]),
@@ -120,8 +128,9 @@ export class SqliteLabStore {
       this.db.run(
         `INSERT INTO lab_executions (execution_id, run_id, scenario_id, telemetry_id, family, control_of, scenario_hash,
            fixture_hash, mode, started_at, finished_at, outcome_class, fault_exposure, fault_attempted,
-           faulty_revision_ids_json, retrieval_json, selection_json, budgets_json, write_scope_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           faulty_revision_ids_json, retrieval_json, selection_json, budgets_json, write_scope_json,
+           pacing_wait_ms, model_call_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           executionId,
           execution.runId,
@@ -142,6 +151,8 @@ export class SqliteLabStore {
           JSON.stringify(execution.selection),
           JSON.stringify(execution.budgets),
           execution.writeScope === undefined ? null : JSON.stringify(execution.writeScope),
+          execution.pacingWaitMs ?? null,
+          execution.modelCallMs ?? null,
         ],
       );
       this.db.run(

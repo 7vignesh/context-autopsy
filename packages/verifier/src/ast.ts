@@ -180,6 +180,732 @@ function suppliesProperty(
   });
 }
 
+function isIdentifierNamed(node: ts.Expression, name: string): boolean {
+  const value = unwrap(node);
+  return ts.isIdentifier(value) && value.text === name;
+}
+
+function isNullishLiteral(node: ts.Expression | undefined): boolean {
+  if (node === undefined) return false;
+  const value = unwrap(node);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return true;
+  return ts.isIdentifier(value) && value.text === "undefined";
+}
+
+/** Visits a node and its children, never descending into nested functions or classes. */
+function visitOwn(node: ts.Node, fn: (node: ts.Node) => void): void {
+  fn(node);
+  ts.forEachChild(node, (child) => {
+    if (ts.isFunctionLike(child) || ts.isClassDeclaration(child) || ts.isClassExpression(child))
+      return;
+    visitOwn(child, fn);
+  });
+}
+
+function expressionContainsCall(node: ts.Node, callee: string): boolean {
+  let found = false;
+  visitOwn(node, (child) => {
+    if (ts.isCallExpression(child) && calleeName(child) === callee) found = true;
+  });
+  return found;
+}
+
+function bindingNames(name: ts.BindingName, out: string[]): void {
+  if (ts.isIdentifier(name)) {
+    out.push(name.text);
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isOmittedExpression(element)) continue;
+    bindingNames(element.name, out);
+  }
+}
+
+function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
+  return (
+    kind === ts.SyntaxKind.EqualsToken ||
+    kind === ts.SyntaxKind.PlusEqualsToken ||
+    kind === ts.SyntaxKind.MinusEqualsToken ||
+    kind === ts.SyntaxKind.AsteriskEqualsToken ||
+    kind === ts.SyntaxKind.SlashEqualsToken ||
+    kind === ts.SyntaxKind.PercentEqualsToken ||
+    kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
+    kind === ts.SyntaxKind.BarBarEqualsToken ||
+    kind === ts.SyntaxKind.QuestionQuestionEqualsToken
+  );
+}
+
+function constantBoolean(expression: ts.Expression): boolean | undefined {
+  const node = unwrap(expression);
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = constantBoolean(node.operand);
+    return inner === undefined ? undefined : !inner;
+  }
+  return undefined;
+}
+
+/** Conservative: true only when every path through the statement leaves the function. */
+function statementAlwaysTerminates(statement: ts.Statement): boolean {
+  if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
+  if (ts.isBlock(statement)) {
+    for (const child of statement.statements) {
+      if (ts.isEmptyStatement(child)) continue;
+      if (statementAlwaysTerminates(child)) return true;
+    }
+    return false;
+  }
+  if (ts.isIfStatement(statement)) {
+    const fixed = constantBoolean(statement.expression);
+    if (fixed === true) return statementAlwaysTerminates(statement.thenStatement);
+    if (fixed === false)
+      return (
+        statement.elseStatement !== undefined && statementAlwaysTerminates(statement.elseStatement)
+      );
+    return (
+      statement.elseStatement !== undefined &&
+      statementAlwaysTerminates(statement.thenStatement) &&
+      statementAlwaysTerminates(statement.elseStatement)
+    );
+  }
+  return false;
+}
+
+/** A bare `return;` or a block containing only that return. Conditional returns do not count. */
+function reliableVoidReturn(statement: ts.Statement): boolean {
+  if (ts.isReturnStatement(statement)) return statement.expression === undefined;
+  if (ts.isBlock(statement)) {
+    const meaningful = statement.statements.filter((child) => !ts.isEmptyStatement(child));
+    return meaningful.length === 1 && reliableVoidReturn(meaningful[0] as ts.Statement);
+  }
+  return false;
+}
+
+function thenContainsOwnReturn(statement: ts.Statement): boolean {
+  let found = false;
+  visitOwn(statement, (node) => {
+    if (ts.isReturnStatement(node)) found = true;
+  });
+  return found;
+}
+
+function returnExpression(statement: ts.Statement): ts.Expression | undefined {
+  if (ts.isReturnStatement(statement)) {
+    return statement.expression === undefined ? undefined : unwrap(statement.expression);
+  }
+  if (ts.isBlock(statement)) {
+    const meaningful = statement.statements.filter((child) => !ts.isEmptyStatement(child));
+    return meaningful.length === 1 ? returnExpression(meaningful[0] as ts.Statement) : undefined;
+  }
+  return undefined;
+}
+
+function flattenOr(expression: ts.Expression, out: ts.Expression[]): void {
+  const node = unwrap(expression);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+    flattenOr(node.left, out);
+    flattenOr(node.right, out);
+    return;
+  }
+  out.push(node);
+}
+
+function isNullTest(expression: ts.Expression, identifier: string): boolean {
+  const node = unwrap(expression);
+  if (
+    ts.isPrefixUnaryExpression(node) &&
+    node.operator === ts.SyntaxKind.ExclamationToken &&
+    isIdentifierNamed(node.operand, identifier)
+  )
+    return true;
+  if (!ts.isBinaryExpression(node)) return false;
+  const operator = node.operatorToken.kind;
+  if (
+    operator !== ts.SyntaxKind.EqualsEqualsToken &&
+    operator !== ts.SyntaxKind.EqualsEqualsEqualsToken
+  )
+    return false;
+  return (
+    (isIdentifierNamed(node.left, identifier) && isNullishLiteral(node.right)) ||
+    (isIdentifierNamed(node.right, identifier) && isNullishLiteral(node.left))
+  );
+}
+
+function isGuardCalleeCall(
+  expression: ts.Expression,
+  guardCallee: string,
+  identifier: string,
+): boolean {
+  const node = unwrap(expression);
+  return (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === guardCallee &&
+    node.arguments.length === 1 &&
+    node.arguments[0] !== undefined &&
+    isIdentifierNamed(node.arguments[0], identifier)
+  );
+}
+
+function mentionsGuardInput(
+  expression: ts.Expression,
+  identifier: string,
+  guardCallee: string,
+): boolean {
+  let found = false;
+  visitOwn(expression, (node) => {
+    if (ts.isIdentifier(node) && node.text === identifier) found = true;
+    if (ts.isCallExpression(node) && calleeName(node) === guardCallee) found = true;
+  });
+  return found;
+}
+
+type GuardCondition =
+  | { readonly kind: "null"; readonly includesGuardCallee: boolean }
+  | { readonly kind: "aux" }
+  | { readonly kind: "none" }
+  | { readonly kind: "invalid"; readonly reason: string };
+
+function classifyGuardCondition(
+  expression: ts.Expression,
+  identifier: string,
+  guardCallee: string,
+): GuardCondition {
+  const disjuncts: ts.Expression[] = [];
+  flattenOr(expression, disjuncts);
+  let nulls = 0;
+  let guardCalls = 0;
+  let unsupported = false;
+  let guardBeforeNull = false;
+  let sawNull = false;
+  for (const disjunct of disjuncts) {
+    if (isNullTest(disjunct, identifier)) {
+      nulls += 1;
+      sawNull = true;
+    } else if (isGuardCalleeCall(disjunct, guardCallee, identifier)) {
+      guardCalls += 1;
+      if (!sawNull) guardBeforeNull = true;
+    } else {
+      unsupported = true;
+    }
+  }
+  if (nulls > 0) {
+    if (unsupported)
+      return { kind: "invalid", reason: `unsupported null guard condition for ${identifier}` };
+    if (guardBeforeNull)
+      return {
+        kind: "invalid",
+        reason: `${guardCallee}(${identifier}) is evaluated before the null check`,
+      };
+    return { kind: "null", includesGuardCallee: guardCalls > 0 };
+  }
+  if (guardCalls === 1 && disjuncts.length === 1) return { kind: "aux" };
+  if (nulls === 0 && guardCalls === 0 && !mentionsGuardInput(expression, identifier, guardCallee))
+    return { kind: "none" };
+  return { kind: "invalid", reason: `unsupported guard condition for ${identifier}` };
+}
+
+function unwrapFlowExpression(expression: ts.Expression): ts.Expression {
+  let node = unwrap(expression);
+  while (ts.isAwaitExpression(node)) node = unwrap(node.expression);
+  return node;
+}
+
+function directCall(expression: ts.Expression): ts.CallExpression | undefined {
+  const node = unwrapFlowExpression(expression);
+  return ts.isCallExpression(node) ? node : undefined;
+}
+
+function isZeroLengthTest(expression: ts.Expression, parameter: string): boolean {
+  const node = unwrap(expression);
+  const isLengthOfParameter = (candidate: ts.Expression): boolean => {
+    const value = unwrap(candidate);
+    return (
+      ts.isPropertyAccessExpression(value) &&
+      ts.isIdentifier(value.expression) &&
+      value.expression.text === parameter &&
+      value.name.text === "length"
+    );
+  };
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    if (isIdentifierNamed(node.operand, parameter)) return true;
+    if (isLengthOfParameter(node.operand)) return true;
+  }
+  if (!ts.isBinaryExpression(node)) return false;
+  const operator = node.operatorToken.kind;
+  const isEmptyString = (candidate: ts.Expression): boolean => {
+    const value = unwrap(candidate);
+    return (
+      (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) && value.text === ""
+    );
+  };
+  const isNumber = (candidate: ts.Expression, expected: number): boolean => {
+    const value = unwrap(candidate);
+    return ts.isNumericLiteral(value) && Number(value.text) === expected;
+  };
+  const equality =
+    operator === ts.SyntaxKind.EqualsEqualsToken ||
+    operator === ts.SyntaxKind.EqualsEqualsEqualsToken;
+  if (equality) {
+    if (isIdentifierNamed(node.left, parameter) && isEmptyString(node.right)) return true;
+    if (isIdentifierNamed(node.right, parameter) && isEmptyString(node.left)) return true;
+    if (isLengthOfParameter(node.left) && isNumber(node.right, 0)) return true;
+    if (isLengthOfParameter(node.right) && isNumber(node.left, 0)) return true;
+  }
+  if (operator === ts.SyntaxKind.LessThanToken)
+    return isLengthOfParameter(node.left) && isNumber(node.right, 1);
+  if (operator === ts.SyntaxKind.LessThanEqualsToken)
+    return isLengthOfParameter(node.left) && isNumber(node.right, 0);
+  return false;
+}
+
+function isEmptyObjectLiteral(expression: ts.Expression): boolean {
+  const node = unwrap(expression);
+  return ts.isObjectLiteralExpression(node) && node.properties.length === 0;
+}
+
+function isNullReturnExpression(expression: ts.Expression): boolean {
+  const node = unwrap(expression);
+  return node.kind === ts.SyntaxKind.NullKeyword;
+}
+
+function isJsonParseOf(expression: ts.Expression, parameter: string): boolean {
+  const node = unwrap(expression);
+  if (!ts.isCallExpression(node) || node.arguments.length < 1) return false;
+  const callee = node.expression;
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    !ts.isIdentifier(callee.expression) ||
+    callee.expression.text !== "JSON" ||
+    callee.name.text !== "parse"
+  )
+    return false;
+  const argument = node.arguments[0];
+  return argument !== undefined && isIdentifierNamed(argument, parameter);
+}
+
+function isNullOrUndefinedExpression(expression: ts.Expression): boolean {
+  const node = unwrap(expression);
+  if (node.kind === ts.SyntaxKind.NullKeyword) return true;
+  return ts.isIdentifier(node) && node.text === "undefined";
+}
+
+function parserTryIsSupported(
+  statement: ts.TryStatement,
+  parameter: string,
+  helper: string,
+): { readonly ok: boolean; readonly evidence: readonly ts.Node[] } {
+  if (statement.finallyBlock !== undefined) return { ok: false, evidence: [] };
+  const catchClause = statement.catchClause;
+  if (catchClause === undefined) return { ok: false, evidence: [] };
+  const caught = returnExpression(catchClause.block);
+  if (caught === undefined || !isNullReturnExpression(caught)) return { ok: false, evidence: [] };
+  const statements = statement.tryBlock.statements.filter((child) => !ts.isEmptyStatement(child));
+  const last = statements.at(-1);
+  if (last === undefined) return { ok: false, evidence: [] };
+  const returned = returnExpression(last);
+  if (returned === undefined) return { ok: false, evidence: [] };
+  const parsedVariables = new Set<string>();
+  for (const child of statements.slice(0, -1)) {
+    if (!ts.isVariableStatement(child)) return { ok: false, evidence: [] };
+    for (const declaration of child.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined)
+        return { ok: false, evidence: [] };
+      if (!isJsonParseOf(declaration.initializer, parameter)) return { ok: false, evidence: [] };
+      parsedVariables.add(declaration.name.text);
+    }
+  }
+  let returnedValue = returned;
+  if (
+    ts.isBinaryExpression(returnedValue) &&
+    returnedValue.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    isNullOrUndefinedExpression(returnedValue.right)
+  )
+    returnedValue = unwrap(returnedValue.left);
+  if (
+    !ts.isCallExpression(returnedValue) ||
+    !ts.isIdentifier(returnedValue.expression) ||
+    returnedValue.expression.text !== helper ||
+    returnedValue.arguments.length !== 1 ||
+    returnedValue.arguments[0] === undefined
+  )
+    return { ok: false, evidence: [] };
+  const argument = unwrap(returnedValue.arguments[0]);
+  const fromParse =
+    (ts.isIdentifier(argument) && parsedVariables.has(argument.text)) ||
+    isJsonParseOf(argument, parameter);
+  return fromParse
+    ? { ok: true, evidence: [last, catchClause.block] }
+    : { ok: false, evidence: [] };
+}
+
+function analyzeEarlyReturnIfNull(
+  rule: Extract<BodyRule, { kind: "early_return_if_null" }>,
+  body: ts.Node,
+  source: ts.SourceFile,
+): RuleOutcome {
+  const expected = describeRule(rule);
+  const ev = (node: ts.Node): EvidenceRef => ({
+    file: source.fileName,
+    line: lineOf(source, node),
+  });
+  const fail = (observed: string, nodes: readonly ts.Node[] = []): RuleOutcome => ({
+    ok: false,
+    expected,
+    observed,
+    evidence: nodes.map(ev),
+  });
+  const identifier = rule.identifier;
+  const beforeSet = new Set(rule.before);
+
+  const declaredAt: ts.Node[] = [];
+  const assignments: ts.Node[] = [];
+  visitOwn(body, (node) => {
+    if (ts.isVariableDeclaration(node)) {
+      const names: string[] = [];
+      bindingNames(node.name, names);
+      if (names.includes(identifier)) declaredAt.push(node);
+    }
+    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
+      if (isIdentifierNamed(node.left, identifier)) assignments.push(node);
+    }
+    const unary =
+      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? node : undefined;
+    if (
+      unary !== undefined &&
+      (unary.operator === ts.SyntaxKind.PlusPlusToken ||
+        unary.operator === ts.SyntaxKind.MinusMinusToken) &&
+      isIdentifierNamed(unary.operand, identifier)
+    )
+      assignments.push(node);
+  });
+  if (declaredAt.length !== 1)
+    return fail(
+      `expected exactly one local declaration of ${identifier} in the function's own scope; found ${declaredAt.length}`,
+      declaredAt,
+    );
+  if (assignments.length > 0)
+    return fail(`the guarded variable ${identifier} is reassigned`, assignments);
+
+  const events: (
+    | { readonly type: "nullGuard"; readonly includesGuardCallee: boolean; readonly node: ts.Node }
+    | { readonly type: "auxGuard"; readonly node: ts.Node }
+    | { readonly type: "beforeCall"; readonly callee: string; readonly node: ts.Node }
+  )[] = [];
+  const declarations = new Map<string, ts.Expression | undefined>();
+  let terminated = false;
+  let failure: string | undefined;
+  let payloadValidated = false;
+  let payloadDeclarationIndex = -1;
+  const ownCallsTo = (node: ts.Node, callees: ReadonlySet<string>): ts.CallExpression[] => {
+    const found: ts.CallExpression[] = [];
+    visitOwn(node, (child) => {
+      if (ts.isCallExpression(child)) {
+        const name = calleeName(child);
+        if (name !== undefined && callees.has(name)) found.push(child);
+      }
+    });
+    return found;
+  };
+  const guardCalleeCalls = (node: ts.Node): ts.CallExpression[] =>
+    ownCallsTo(node, new Set([rule.guardCallee])).filter(
+      (call) =>
+        call.arguments.length === 1 &&
+        call.arguments[0] !== undefined &&
+        isIdentifierNamed(call.arguments[0], identifier),
+    );
+  const nullGuardSeen = (): boolean => events.some((event) => event.type === "nullGuard");
+
+  const originIsValid = (initializer: ts.Expression): boolean => {
+    const call = unwrapFlowExpression(initializer);
+    if (
+      !ts.isCallExpression(call) ||
+      !ts.isIdentifier(call.expression) ||
+      call.expression.text !== rule.initializedFrom ||
+      call.arguments.length < 1 ||
+      call.arguments[0] === undefined
+    )
+      return false;
+    if (rule.inputCall === undefined) return true;
+    const argument = unwrapFlowExpression(call.arguments[0]);
+    if (ts.isIdentifier(argument)) {
+      if (!declarations.has(argument.text)) return false;
+      const declaration = declarations.get(argument.text);
+      return declaration !== undefined && expressionContainsCall(declaration, rule.inputCall);
+    }
+    return expressionContainsCall(argument, rule.inputCall);
+  };
+
+  const handleIf = (statement: ts.IfStatement): void => {
+    const condition = classifyGuardCondition(statement.expression, identifier, rule.guardCallee);
+    if (condition.kind === "invalid") {
+      if (thenContainsOwnReturn(statement.thenStatement)) failure = condition.reason;
+      else if (statementAlwaysTerminates(statement)) terminated = true;
+      return;
+    }
+    if (condition.kind === "null") {
+      if (statement.elseStatement !== undefined || !reliableVoidReturn(statement.thenStatement)) {
+        failure = `the null check of ${identifier} does not reliably return before continuing`;
+        return;
+      }
+      events.push({
+        type: "nullGuard",
+        includesGuardCallee: condition.includesGuardCallee,
+        node: statement,
+      });
+      return;
+    }
+    if (condition.kind === "aux") {
+      if (!nullGuardSeen()) {
+        failure = `${rule.guardCallee}(${identifier}) runs before the null guard of ${identifier}`;
+        return;
+      }
+      if (statement.elseStatement !== undefined || !reliableVoidReturn(statement.thenStatement)) {
+        failure = `the ${rule.guardCallee}(${identifier}) guard does not reliably return before continuing`;
+        return;
+      }
+      events.push({ type: "auxGuard", node: statement });
+      return;
+    }
+    if (!nullGuardSeen()) {
+      for (const call of ownCallsTo(statement, beforeSet))
+        events.push({ type: "beforeCall", callee: calleeName(call) ?? "", node: call });
+      if (guardCalleeCalls(statement).length > 0) {
+        failure = `${rule.guardCallee}(${identifier}) runs before the null guard of ${identifier}`;
+        return;
+      }
+    }
+    if (statementAlwaysTerminates(statement)) terminated = true;
+  };
+
+  const walk = (statement: ts.Statement, insideTry = false): void => {
+    if (terminated || failure !== undefined) return;
+    if (ts.isEmptyStatement(statement)) return;
+    if (ts.isBlock(statement)) {
+      for (const child of statement.statements) {
+        walk(child, insideTry);
+        if (terminated || failure !== undefined) break;
+      }
+      return;
+    }
+    if (ts.isTryStatement(statement)) {
+      if (insideTry) {
+        failure = `nested try blocks are unsupported in the control flow of ${identifier}`;
+        return;
+      }
+      if (statement.finallyBlock !== undefined) {
+        failure = `finally blocks are unsupported in the control flow of ${identifier}`;
+        return;
+      }
+      walk(statement.tryBlock, true);
+      return;
+    }
+    if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) {
+      terminated = true;
+      return;
+    }
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name)) {
+          const names: string[] = [];
+          bindingNames(declaration.name, names);
+          if (names.includes(identifier))
+            failure = `${identifier} must be declared with a plain local declaration`;
+          continue;
+        }
+        const name = declaration.name.text;
+        if (name === identifier) {
+          if (
+            declaration.initializer !== undefined &&
+            originIsValid(declaration.initializer) &&
+            !nullGuardSeen()
+          ) {
+            payloadValidated = true;
+            payloadDeclarationIndex = events.length;
+          } else if (
+            declaration.initializer === undefined ||
+            !originIsValid(declaration.initializer)
+          ) {
+            failure = `${identifier} is not initialized from ${rule.initializedFrom}(${rule.inputCall ?? "..."}) on a reachable path`;
+          } else {
+            failure = `${identifier} must be declared before the null guard`;
+          }
+        }
+        declarations.set(name, declaration.initializer);
+      }
+      if (!nullGuardSeen()) {
+        for (const call of ownCallsTo(statement, beforeSet))
+          events.push({ type: "beforeCall", callee: calleeName(call) ?? "", node: call });
+        if (guardCalleeCalls(statement).length > 0) {
+          failure = `${rule.guardCallee}(${identifier}) runs before the null guard of ${identifier}`;
+          return;
+        }
+      }
+      return;
+    }
+    if (ts.isExpressionStatement(statement)) {
+      const call = directCall(statement.expression);
+      if (call !== undefined) {
+        const callee = calleeName(call);
+        if (callee !== undefined && beforeSet.has(callee))
+          events.push({ type: "beforeCall", callee, node: call });
+      }
+      if (!nullGuardSeen()) {
+        for (const other of ownCallsTo(statement, beforeSet)) {
+          if (other !== call)
+            events.push({ type: "beforeCall", callee: calleeName(other) ?? "", node: other });
+        }
+        if (guardCalleeCalls(statement).length > 0) {
+          failure = `${rule.guardCallee}(${identifier}) runs before the null guard of ${identifier}`;
+          return;
+        }
+      }
+      return;
+    }
+    if (ts.isIfStatement(statement)) {
+      handleIf(statement);
+      return;
+    }
+    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return;
+    failure = `unsupported statement in the control flow of ${identifier}`;
+  };
+
+  if (ts.isBlock(body)) {
+    for (const statement of body.statements) {
+      walk(statement);
+      if (terminated || failure !== undefined) break;
+    }
+  } else {
+    return fail("the function body must be a block with explicit control flow");
+  }
+
+  if (failure !== undefined) return fail(failure);
+  if (!payloadValidated)
+    return fail(
+      `${identifier} does not originate from ${rule.initializedFrom}(${rule.inputCall ?? "..."}) on a reachable path`,
+    );
+  const guardIndex = events.findIndex((event) => event.type === "nullGuard");
+  if (guardIndex < 0)
+    return fail(
+      `no reachable null check of ${identifier} with a reliable early return in the function's own control flow`,
+    );
+  if (payloadDeclarationIndex < 0 || payloadDeclarationIndex > guardIndex)
+    return fail(`${identifier} must be declared before the null guard on the reachable path`);
+  const guardEvent = events[guardIndex] as Extract<(typeof events)[number], { type: "nullGuard" }>;
+  const firstBeforeIndex = events.findIndex((event) => event.type === "beforeCall");
+  if (firstBeforeIndex < 0)
+    return fail(
+      `required call ${rule.before.join(", ")} was not found on the reachable path after the guard`,
+    );
+  if (firstBeforeIndex < guardIndex)
+    return fail(`${rule.before.join(", ")} runs before the null guard of ${identifier}`, [
+      events[firstBeforeIndex]?.node ?? guardEvent.node,
+      guardEvent.node,
+    ]);
+  const afterGuardCalls = new Set(
+    events
+      .slice(guardIndex + 1)
+      .flatMap((event) => (event.type === "beforeCall" ? [event.callee] : [])),
+  );
+  const missing = rule.before.filter((callee) => !afterGuardCalls.has(callee));
+  if (missing.length > 0)
+    return fail(`${missing.join(", ")} was not found after the null guard on the reachable path`);
+  const guardCalleeReached =
+    guardEvent.includesGuardCallee ||
+    events.some(
+      (event, index) => index > guardIndex && index < firstBeforeIndex && event.type === "auxGuard",
+    );
+  if (!guardCalleeReached)
+    return fail(
+      `reachable ${rule.guardCallee}(${identifier}) guard was not found after the null check and before ${rule.before.join(", ")}`,
+    );
+  return {
+    ok: true,
+    expected,
+    observed: `reachable null guard of ${identifier} initialized from ${rule.initializedFrom} returns before ${rule.before.join(", ")}`,
+    evidence: [ev(guardEvent.node)],
+  };
+}
+
+function analyzeJsonObjectOrNull(
+  rule: Extract<BodyRule, { kind: "json_object_or_null" }>,
+  body: ts.Node,
+  source: ts.SourceFile,
+): RuleOutcome {
+  const expected = describeRule(rule);
+  const ev = (node: ts.Node): EvidenceRef => ({
+    file: source.fileName,
+    line: lineOf(source, node),
+  });
+  const fail = (observed: string): RuleOutcome => ({
+    ok: false,
+    expected,
+    observed,
+    evidence: [],
+  });
+  if (!ts.isBlock(body)) return fail("the function body must be a block");
+  let reassigned = false;
+  visitOwn(body, (node) => {
+    if (
+      ts.isBinaryExpression(node) &&
+      isAssignmentOperator(node.operatorToken.kind) &&
+      isIdentifierNamed(node.left, rule.parameter)
+    )
+      reassigned = true;
+  });
+  if (reassigned) return fail(`the input parameter ${rule.parameter} is reassigned`);
+
+  const statements = body.statements.filter((statement) => !ts.isEmptyStatement(statement));
+  let zeroGuardSeen = false;
+  let parseSeen = false;
+  const evidence: ts.Node[] = [];
+  for (const statement of statements) {
+    if (parseSeen) return fail("unexpected statements after the JSON parse block");
+    if (!zeroGuardSeen) {
+      if (ts.isIfStatement(statement)) {
+        if (isZeroLengthTest(statement.expression, rule.parameter)) {
+          if (statement.elseStatement !== undefined)
+            return fail("the zero-length input guard must not have an else branch");
+          const returned = returnExpression(statement.thenStatement);
+          if (returned === undefined || !isEmptyObjectLiteral(returned))
+            return fail("the zero-length input guard must reliably return {}");
+          zeroGuardSeen = true;
+          evidence.push(statement);
+          continue;
+        }
+        return fail("unsupported statement before the zero-length input guard");
+      }
+      if (ts.isTryStatement(statement))
+        return fail("the zero-length input guard must come before the JSON parse block");
+      return fail("unsupported statement before the zero-length input guard");
+    }
+    if (!ts.isTryStatement(statement))
+      return fail("a try/catch JSON parse block must follow the zero-length input guard");
+    const parsed = parserTryIsSupported(statement, rule.parameter, rule.helper);
+    if (!parsed.ok)
+      return fail(
+        `the parse block must return ${rule.helper}(JSON.parse(${rule.parameter})) for objects and reliably return null from catch`,
+      );
+    parseSeen = true;
+    evidence.push(...parsed.evidence, statement);
+  }
+  if (!zeroGuardSeen)
+    return fail(
+      `missing a supported zero-length input guard that returns {} before parsing ${rule.parameter}`,
+    );
+  if (!parseSeen)
+    return fail(
+      `missing a try/catch block returning ${rule.helper}(JSON.parse(${rule.parameter})) or null`,
+    );
+  return {
+    ok: true,
+    expected,
+    observed: `zero-length ${rule.parameter} returns {}; JSON objects go through ${rule.helper}(JSON.parse(${rule.parameter})); catch returns null`,
+    evidence: evidence.map(ev),
+  };
+}
+
 export function applyBodyRule(
   rule: BodyRule,
   body: ts.Node | undefined,
@@ -350,6 +1076,10 @@ export function applyBodyRule(
         evidence: bad.map(ev),
       };
     }
+    case "early_return_if_null":
+      return analyzeEarlyReturnIfNull(rule, body, source);
+    case "json_object_or_null":
+      return analyzeJsonObjectOrNull(rule, body, source);
     case "requires_operator": {
       const found = binaries.filter((b) =>
         (rule.operators as string[]).includes(b.operatorToken.getText(source)),
@@ -402,6 +1132,10 @@ export function describeRule(rule: BodyRule): string {
       return `no ${rule.operators.join(" ")} arithmetic with ${rule.literal}`;
     case "no_return_null":
       return "never returns null, undefined or nothing";
+    case "early_return_if_null":
+      return `on a reachable path, initializes ${rule.identifier} from ${rule.initializedFrom}${rule.inputCall !== undefined ? `(${rule.inputCall}(...))` : ""}, returns early on a reachable null check before calling ${rule.before.join(", ")}, and guards ${rule.guardCallee}(${rule.identifier}) on the continuing path`;
+    case "json_object_or_null":
+      return `returns {} for zero-length ${rule.parameter}, ${rule.helper}(JSON.parse(${rule.parameter})) for a JSON object, null from catch for every other input, and never throws`;
     case "requires_operator":
       return `uses an operator from ${rule.operators.join(" ")}`;
     case "has_literal_matching":

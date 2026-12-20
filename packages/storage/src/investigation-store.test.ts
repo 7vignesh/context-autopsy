@@ -195,11 +195,16 @@ describe("migration 4", () => {
       "INSERT INTO investigation_runs (investigation_id, run_index, condition_id, repetition, status, verdict, updated_at) VALUES (?, 0, ?, 1, ?, ?, ?)",
       [ID, "baseline", "completed", "FAIL", "t"],
     );
-    const before = old.all("SELECT * FROM investigation_runs");
+    const v4Columns =
+      "investigation_id, run_index, condition_id, repetition, status, replay_run_id, snapshot_id, payload_hash, manifest_json, verdict, outcome_class, requests_observed, requests_reserved, input_tokens, output_tokens, latency_ms, trace_id, error_code, updated_at";
+    const before = old.all(`SELECT ${v4Columns} FROM investigation_runs`);
     old.close();
 
     const db = track(Db.open({ path }));
-    expect(db.all("SELECT * FROM investigation_runs")).toEqual(before);
+    expect(db.all(`SELECT ${v4Columns} FROM investigation_runs`)).toEqual(before);
+    const migrated = db.get("SELECT * FROM investigation_runs");
+    expect(migrated?.["pacing_wait_ms"]).toBeNull();
+    expect(migrated?.["model_call_ms"]).toBeNull();
     expect(() => db.run("UPDATE investigation_runs SET status = 'running'")).toThrow(/immutable/);
     expect(() => db.run("DELETE FROM investigation_runs")).toThrow(/never deleted/);
     expect(() =>
@@ -337,6 +342,22 @@ describe("SqliteInvestigationStore", () => {
       latencyMs: 12,
       traceId: "f".repeat(32),
     };
+
+    it("stores pacing wait and model call time per run, leaving old or unpaced rows undefined", () => {
+      const { store } = started();
+      store.updateRun(ID, { runIndex: 0, status: "running" });
+      store.updateRun(ID, {
+        runIndex: 0,
+        ...done,
+        pacingWaitMs: 7500,
+        modelCallMs: 310,
+      });
+      store.updateRun(ID, { runIndex: 1, status: "running" });
+      store.updateRun(ID, { runIndex: 1, status: "completed", replayRunId: "run-r2" });
+      expect(store.get(ID)!.runs[0]).toMatchObject({ pacingWaitMs: 7500, modelCallMs: 310 });
+      expect(store.get(ID)!.runs[1]?.pacingWaitMs).toBeUndefined();
+      expect(store.get(ID)!.runs[1]?.modelCallMs).toBeUndefined();
+    });
 
     it("records planned, running and completed, with replay run and trace IDs", () => {
       const { store } = started();

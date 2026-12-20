@@ -22,6 +22,7 @@
     "demo:autopsy": "tsx scripts/demo-autopsy.ts",
     "demo:guards": "tsx scripts/demo-guards.ts",
     "demo:write-scope": "tsx scripts/demo-write-scope.ts",
+    "demo:fossel": "tsx scripts/demo-fossel.ts",
     "bench:offline": "tsx scripts/bench-offline.ts",
     "bench:freeze": "tsx scripts/bench-freeze.ts",
     "bench:docs": "tsx scripts/bench-docs.ts",
@@ -35,6 +36,8 @@
     "validate": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
     "fixture:web": "tsx scripts/dashboard-fixture.ts simulated && tsx scripts/dashboard-fixture.ts live",
     "lab:inspect": "tsx scripts/lab-inspect.ts",
+    "lab:case-study": "tsx scripts/lab-case-study.ts",
+    "case-study:build": "tsx scripts/case-study-build.ts",
     "build:web:static": "tsx scripts/build-web-static.ts"
   },
   "devDependencies": {

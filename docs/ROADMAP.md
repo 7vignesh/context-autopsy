@@ -2,7 +2,7 @@
 
 Milestones are sequential unless dependencies say otherwise. Each milestone ships on its own branch and pull request, with CI passing on Ubuntu and Windows. A milestone is complete only when every acceptance criterion has been checked.
 
-Current milestone: **P10 submission preparation.** P0 to P9 are complete and merged; the DEV article has not been published.
+Current milestone: **P11A Fossel case-study preparation (offline only; P11B live execution awaits explicit approval).** P0 to P10 are complete and merged; the DEV article has not been published.
 
 ## Dependency overview
 
@@ -158,3 +158,18 @@ Acceptance:
 - Submission materials reference actual results and the Sentry traces.
 
 Status: submission package prepared in docs/submission/: dev-article.md (draft, not published), demo-script.md (90–120 s script; recording not attached) and screenshot-checklist.md (existing dashboard captures plus Sentry captures still to be taken by the maintainer). README updated with the public demo, reproducible commands, evidence and limitations. All submission links verified; no benchmark results, scenarios, verifiers, seeds or live traces were changed. The DEV article must not be published until the maintainer attaches the Sentry screenshots and reviews the draft.
+
+## P11: Controlled real-model case study on Fossel (P11A preparation)
+
+Depends on: P9B/P10. P11A runs no live model request; P11B (live execution) requires explicit approval.
+
+Acceptance:
+
+- Inspect Fossel issues #184, #185 and #189 and select the most feasible small task involving outdated context, using an isolated minimal fixture derived from a pinned public revision with licensing and provenance. Real historical code is kept distinct from deliberately constructed experimental memories; no claim is made that faulty memory caused the original bug. Fossel's working repository, production memory database, hooks and user configuration are never modified.
+- Design a three-condition study (baseline; intervention removing one suspected item; negative control removing an unrelated comparable item), 5 repetitions per condition plus one source run, at most 16 runs, 6 model requests per run and a combined ceiling of 96. Fresh workspaces, matched settings, frozen schedule, independent verification and existing provenance/replay/statistics machinery; labels and expected answers never reach the model or suspicion heuristics. Retain every outcome and never rerun for favorable evidence.
+- Prepare opt-in experiment-specific request pacing of at most 8 requests per minute, enforced at the model-request boundary across the entire experiment, with timeout accounting that leaves previous experiment budgets and global protections unchanged. Distinguish deliberate pacing time from model latency. Preserve six-request ceiling, zero retries, provider-failure stop and no fallback. Test offline.
+- Preserve existing sealed scenarios/results/seeds/verifier expectations, deployment/dashboard, telemetry allowlist, workspace confinement and no execution of model code. Use separate experiment configuration and isolated database; report a blocker instead of bypassing safeguards.
+- Offline readiness validation of fixture, verifier, negative control, intervention fidelity, pacing, provenance and report generation; full regression suite, `pnpm validate`, builds and dashboard checks; predeclared protocol with exact revision, task, conditions, schedule, budgets, acceptance criteria, limitations, stop rules and commands.
+- Mandatory stopping point: no live model request, Sentry event, billing or 96-request execution in P11A.
+
+Status: P11A prepared on branch `feat/p11-fossel-case-study` (draft PR #16); no live P11 request made. Issue #184 selected (smallest, statically verifiable parser + guard fix) over #185 and #189. Fixture `benchmarks/fixtures/fossel-hook-input` from public Fossel revision `8d8a8e709636942bd11c7b03ed0af0d9d98fdf2b` (MIT, provenance recorded); five deliberately constructed context items distinguish suspected `mem-h01@1` and negative control `mem-h05@1`. Frozen configuration and sealed scenarios in `experiments/fossel-hook-input/`; opt-in `RequestPacer` (8 rpm, 7,500 ms minimum spacing, shared across source + all replays), sealed timeout 60,000 + 45,000 = 105,000 ms; migration 8 stores pacing wait and model call time separately. A pre-live hardening amendment (2026-12-20, before any observation) replaced loose verifier call checks with conservative control-flow and parser rules (`early_return_if_null` and `json_object_or_null`, case-study verifier revision `p11-hardened-1`), rejected the previously identified false positives, regenerated the scenario/control hashes, and left the task, fixture, context, conditions, schedule, budgets and 96-request ceiling unchanged. Offline demo (`pnpm demo:fossel`), adversarial tests, dry run (`pnpm lab:case-study`), `pnpm validate` and web builds/tests pass with no credentials, network, Sentry or database. P11B awaits fresh approval. Predeclared protocol and exact P11B live command: [FOSSEL-CASE-STUDY.md](FOSSEL-CASE-STUDY.md).

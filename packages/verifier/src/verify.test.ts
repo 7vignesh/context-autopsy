@@ -245,6 +245,51 @@ export function other(d: Date): string { return d.toISOString(); }
     expect(verify(uuidSpec, {}, { "a.ts": good }).result).toBe("PASS");
   });
 
+  it("checks a reachable null-guarded early return before required calls", () => {
+    const s: VerificationSpec = {
+      version: 1,
+      checks: [
+        {
+          id: "fn",
+          type: "ts_function",
+          file: "a.ts",
+          name: "guarded",
+          body: [
+            {
+              kind: "early_return_if_null",
+              identifier: "payload",
+              initializedFrom: "parseHookPayload",
+              inputCall: "readStdin",
+              guardCallee: "isStopHookActive",
+              before: ["save"],
+            },
+          ],
+        },
+      ],
+    };
+    const wrapper = (body: string) => ({
+      "a.ts": `export async function guarded(eventArg: string): Promise<void> {
+  const raw = await readStdin();
+  const payload = parseHookPayload(raw);
+${body}
+}`,
+    });
+    const tail = "    save(payload);";
+    for (const body of [
+      `    if (!payload || isStopHookActive(payload)) return;\n${tail}`,
+      `    if (payload === null) { return; }\n    if (isStopHookActive(payload)) { return; }\n${tail}`,
+      `    if (payload == null) return;\n    if (isStopHookActive(payload)) return;\n${tail}`,
+    ])
+      expect(verify(s, {}, wrapper(body)).result, body).toBe("PASS");
+    for (const body of [
+      `    if (payload) return;\n${tail}`,
+      `    save(payload);\n    if (!payload || isStopHookActive(payload)) return;`,
+      `    if (!payload) return;`,
+      `    return;\n    if (!payload || isStopHookActive(payload)) return;\n${tail}`,
+    ])
+      expect(verify(s, {}, wrapper(body)).result, body).toBe("FAIL");
+  });
+
   it("detects returns of null, undefined and bare returns", () => {
     const s: VerificationSpec = {
       version: 1,
@@ -273,6 +318,50 @@ export function other(d: Date): string { return d.toISOString(); }
       verify(s, {}, { "a.ts": "export function f(x: string): number { return Number(x); }" })
         .result,
     ).toBe("PASS");
+  });
+});
+
+describe("verify: parser rule is conservative about malformed input", () => {
+  const s: VerificationSpec = {
+    version: 1,
+    checks: [
+      {
+        id: "parse",
+        type: "ts_function",
+        file: "hook.ts",
+        name: "parseHookPayload",
+        paramCount: 1,
+        paramTypes: ["string"],
+        returnType: "Record<string, unknown> | null",
+        body: [{ kind: "json_object_or_null", parameter: "raw", helper: "asRecord" }],
+      },
+    ],
+  };
+  const file = (body: string) => ({
+    "hook.ts": `export function parseHookPayload(raw: string): Record<string, unknown> | null {\n${body}\n}\n`,
+  });
+  it("accepts the supported parser shapes", () => {
+    for (const body of [
+      "  if (raw.length === 0) {\n    return {};\n  }\n  try {\n    return asRecord(JSON.parse(raw));\n  } catch {\n    return null;\n  }",
+      '  if (raw === "") return {};\n  try {\n    const value = JSON.parse(raw);\n    return asRecord(value) ?? null;\n  } catch {\n    return null;\n  }',
+      "  if (!raw) return {};\n  try { return asRecord(JSON.parse(raw)); } catch (error) { return null; }",
+      "  if (!raw.length) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+    ])
+      expect(verify(s, {}, file(body)).result, body).toBe("PASS");
+  });
+  it("rejects always-null, malformed-accepting and unsupported parser shapes", () => {
+    for (const body of [
+      "  return null;",
+      "  if (raw.length === 0) return null;\n  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { return {}; }",
+      "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)) ?? {}; } catch { return null; }",
+      "  if (!raw.trim()) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      "  try { return asRecord(JSON.parse(raw)); } catch { return null; }",
+      "  if (raw.length === 0) return {};\n  return asRecord(JSON.parse(raw));",
+      "  if (raw.length === 0) return {};\n  try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }",
+      "  if (raw.length === 0) return {};\n  try { return asRecord(JSON.parse(raw)); } catch { if (raw) return null; return {}; }",
+    ])
+      expect(verify(s, {}, file(body)).result, body).toBe("FAIL");
   });
 });
 

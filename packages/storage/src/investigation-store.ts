@@ -120,6 +120,10 @@ export interface RunUpdate {
   readonly inputTokens?: number | undefined;
   readonly outputTokens?: number | undefined;
   readonly latencyMs?: number | undefined;
+  /** Deliberate pacing wait before provider requests, when measured. */
+  readonly pacingWaitMs?: number | undefined;
+  /** Time spent inside provider calls, excluding pacing wait, when measured. */
+  readonly modelCallMs?: number | undefined;
   readonly traceId?: string | undefined;
   readonly errorCode?: string | undefined;
 }
@@ -152,6 +156,8 @@ export interface StoredRun extends Required<Pick<RunUpdate, "runIndex" | "status
   readonly inputTokens: number | undefined;
   readonly outputTokens: number | undefined;
   readonly latencyMs: number | undefined;
+  readonly pacingWaitMs: number | undefined;
+  readonly modelCallMs: number | undefined;
   readonly traceId: string | undefined;
   readonly errorCode: string | undefined;
   readonly updatedAt: string;
@@ -405,6 +411,8 @@ export class SqliteInvestigationStore {
       [update.inputTokens, "input tokens"],
       [update.outputTokens, "output tokens"],
       [update.latencyMs, "latency"],
+      [update.pacingWaitMs, "pacing wait"],
+      [update.modelCallMs, "model call time"],
     ] as const)
       checkInt(value, what);
     this.db.transaction(() => {
@@ -438,7 +446,8 @@ export class SqliteInvestigationStore {
       this.db.run(
         `UPDATE investigation_runs SET status = ?, replay_run_id = ?, snapshot_id = ?, payload_hash = ?,
            manifest_json = ?, verdict = ?, outcome_class = ?, requests_observed = ?, requests_reserved = ?,
-           input_tokens = ?, output_tokens = ?, latency_ms = ?, trace_id = ?, error_code = ?, updated_at = ?
+           input_tokens = ?, output_tokens = ?, latency_ms = ?, pacing_wait_ms = ?, model_call_ms = ?,
+           trace_id = ?, error_code = ?, updated_at = ?
          WHERE investigation_id = ? AND run_index = ?`,
         [
           update.status,
@@ -453,6 +462,8 @@ export class SqliteInvestigationStore {
           update.inputTokens,
           update.outputTokens,
           update.latencyMs,
+          update.pacingWaitMs,
+          update.modelCallMs,
           update.traceId,
           update.errorCode,
           now.toISOString(),
@@ -624,6 +635,8 @@ export class SqliteInvestigationStore {
         inputTokens: num(r["input_tokens"]),
         outputTokens: num(r["output_tokens"]),
         latencyMs: num(r["latency_ms"]),
+        pacingWaitMs: num(r["pacing_wait_ms"]),
+        modelCallMs: num(r["model_call_ms"]),
         traceId: str(r["trace_id"]),
         errorCode: str(r["error_code"]),
         updatedAt: String(r["updated_at"]),
@@ -728,6 +741,8 @@ function canonicalRun(u: RunUpdate): string {
     u.inputTokens ?? null,
     u.outputTokens ?? null,
     u.latencyMs ?? null,
+    u.pacingWaitMs ?? null,
+    u.modelCallMs ?? null,
     u.traceId ?? null,
     u.errorCode ?? null,
   ]);
@@ -748,6 +763,8 @@ function canonicalRow(r: Row): string {
     n(r["input_tokens"]),
     n(r["output_tokens"]),
     n(r["latency_ms"]),
+    n(r["pacing_wait_ms"]),
+    n(r["model_call_ms"]),
     n(r["trace_id"]),
     n(r["error_code"]),
   ]);
